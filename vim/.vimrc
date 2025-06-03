@@ -49,7 +49,8 @@ if has('multi_byte_ime') || has('xim')
 endif
 
 " その他
-set clipboard=unnamedplus
+" set clipboard=unnamedplus
+set clipboard=unnamed " unnamedplus だと Windows のクリップボードに保存されない
 set backspace=indent,eol,start
 set hidden
 set noswapfile
