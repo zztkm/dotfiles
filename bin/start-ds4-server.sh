@@ -9,38 +9,55 @@ BASE_URL="${DS4_BASE_URL:-http://127.0.0.1:8000/v1}"
 READY_TIMEOUT_MS="${DS4_READY_TIMEOUT_MS:-600000}"
 
 DS4_SERVER="${DS4_SERVER_BINARY:-$DS4_ROOT/ds4-server}"
-DS4_MODEL_QUANT="${DS4_MODEL_QUANT:-q2-imatrix}"
 DS4_CTX="${DS4_CTX:-100000}"
 DS4_KV_DISK_SPACE_MB="${DS4_KV_DISK_SPACE_MB:-8192}"
+DS4_KV_DISK_DIR="${DS4_KV_DISK_DIR:-$HOME/.ds4/kv-disk}"
 DS4_HOST="${DS4_HOST:-127.0.0.1}"
 DS4_PORT="${DS4_PORT:-8000}"
 DS4_SSD_STREAMING_CACHE_EXPERTS="${DS4_SSD_STREAMING_CACHE_EXPERTS:-}"
 
+MODEL_NAME="${DS4_MODEL:-flash}"
+SSD_STREAMING=0
 FOREGROUND=0
 WAIT_READY=0
 EXTRA_ARGS=()
 
 usage() {
   cat <<EOF
-Usage: start-ds4-server-ssd-streaming.sh [options] [-- extra ds4-server args]
+Usage: start-ds4-server.sh [options] [-- extra ds4-server args]
 
-Start ds4-server with --ssd-streaming enabled. Detached by default, logs to
-~/.ds4/log, and records state in ~/.ds4/server.json.
+Start ds4-server: detached by default, logs to ~/.ds4/log,
+and records state in ~/.ds4/server.json.
 
 Options:
+  --model flash|pro  Model to serve (default: flash)
+  --streaming        Enable SSD streaming mode
   -f, --foreground   Run in the foreground (do not detach)
   -w, --wait         Wait until GET /v1/models succeeds
   -h, --help         Show this help
 
 Environment:
-  DS4_ROOT, DS4_DIR, DS4_SERVER_BINARY, DS4_MODEL, DS4_MODEL_QUANT
+  DS4_MODEL_FLASH, DS4_MODEL_PRO   GGUF paths for each model variant
+  DS4_ROOT, DS4_DIR, DS4_SERVER_BINARY, DS4_MODEL
   DS4_KV_DISK_DIR, DS4_LOG_FILE, DS4_STATE_FILE, DS4_READY_TIMEOUT_MS
-  DS4_SSD_STREAMING_CACHE_EXPERTS   Optional cache budget (e.g. 32GB)
+  DS4_SSD_STREAMING_CACHE_EXPERTS  Optional cache budget (e.g. 32GB)
 EOF
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --model)
+      if [ $# -lt 2 ]; then
+        echo "--model requires flash or pro" >&2
+        exit 1
+      fi
+      MODEL_NAME=$2
+      shift 2
+      ;;
+    --streaming)
+      SSD_STREAMING=1
+      shift
+      ;;
     -f|--foreground)
       FOREGROUND=1
       shift
@@ -65,26 +82,27 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-model_path_for_quant() {
+model_path_for_name() {
   case "$1" in
-    q2-imatrix)
-      echo "${DS4_MODEL:-$HOME/.pi/ds4/support/gguf/DeepSeek-V4-Flash-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix.gguf}"
+    flash)
+      if [ -z "${DS4_MODEL_FLASH:-}" ]; then
+        echo "DS4_MODEL_FLASH is not set" >&2
+        return 1
+      fi
+      echo "$DS4_MODEL_FLASH"
       ;;
-    q2)
-      echo "${DS4_MODEL:-$HOME/.pi/ds4/support/gguf/DeepSeek-V4-Flash-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-chat-v2.gguf}"
-      ;;
-    q4)
-      echo "${DS4_MODEL:-$HOME/.pi/ds4/support/gguf/DeepSeek-V4-Flash-Q4KExperts-F16HC-F16Compressor-F16Indexer-Q8Attn-Q8Shared-Q8Out-chat-v2-imatrix.gguf}"
+    pro)
+      if [ -z "${DS4_MODEL_PRO:-}" ]; then
+        echo "DS4_MODEL_PRO is not set" >&2
+        return 1
+      fi
+      echo "$DS4_MODEL_PRO"
       ;;
     *)
-      echo "unsupported DS4_MODEL_QUANT=$1 (expected q2, q2-imatrix, or q4)" >&2
+      echo "unsupported model=$1 (expected flash or pro)" >&2
       return 1
       ;;
   esac
-}
-
-kv_dir_for_quant() {
-  echo "${DS4_KV_DISK_DIR:-$HOME/.ds4/kv-disk}"
 }
 
 pid_alive() {
@@ -110,20 +128,27 @@ find_ds4_server_pid() {
 
 write_state() {
   local pid=$1
-  local model_path=$2
-  local kv_dir=$3
-  shift 3
+  local model_name=$2
+  local model_path=$3
+  local kv_dir=$4
+  local streaming=$5
+  shift 5
   local -a server_args=("$@")
-  local now started_at_iso args_json
+  local now started_at_iso args_json streaming_json
 
   now=$(date +%s)000
   started_at_iso=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   args_json=$(printf '%s\n' "${server_args[@]}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))')
+  if [ "$streaming" -eq 1 ]; then
+    streaming_json="true"
+  else
+    streaming_json="false"
+  fi
 
   mkdir -p "$DS4_DIR"
   cat >"$STATE_FILE" <<EOF
 {
-  "managedBy": "start-ds4-server-ssd-streaming.sh",
+  "managedBy": "start-ds4-server.sh",
   "pid": $pid,
   "baseUrl": "$BASE_URL",
   "cwd": "$DS4_ROOT",
@@ -131,10 +156,10 @@ write_state() {
   "args": $args_json,
   "startedAt": $now,
   "startedAtIso": "$started_at_iso",
-  "modelQuant": "$DS4_MODEL_QUANT",
+  "model": "$model_name",
   "modelPath": "$model_path",
   "kvDir": "$kv_dir",
-  "ssdStreaming": true
+  "ssdStreaming": $streaming_json
 }
 EOF
 }
@@ -165,8 +190,7 @@ wait_ready() {
   done
 }
 
-MODEL_PATH=$(model_path_for_quant "$DS4_MODEL_QUANT")
-KV_DIR=$(kv_dir_for_quant "$DS4_MODEL_QUANT")
+MODEL_PATH=$(model_path_for_name "$MODEL_NAME")
 
 if [ ! -x "$DS4_SERVER" ]; then
   echo "Cannot execute ds4-server at $DS4_SERVER" >&2
@@ -177,7 +201,7 @@ if [ ! -f "$MODEL_PATH" ]; then
   exit 1
 fi
 
-mkdir -p "$KV_DIR"
+mkdir -p "$DS4_KV_DISK_DIR"
 
 if existing_pid=$(find_ds4_server_pid); then
   echo "ds4-server already running (pid $existing_pid)"
@@ -188,19 +212,26 @@ SERVER_ARGS=(
   --model "$MODEL_PATH"
   --ctx "$DS4_CTX"
   --kv-disk-space-mb "$DS4_KV_DISK_SPACE_MB"
-  --kv-disk-dir "$KV_DIR"
+  --kv-disk-dir "$DS4_KV_DISK_DIR"
   --host "$DS4_HOST"
   --port "$DS4_PORT"
-  --ssd-streaming
 )
-if [ -n "$DS4_SSD_STREAMING_CACHE_EXPERTS" ]; then
-  SERVER_ARGS+=(--ssd-streaming-cache-experts "$DS4_SSD_STREAMING_CACHE_EXPERTS")
+if [ "$SSD_STREAMING" -eq 1 ]; then
+  SERVER_ARGS+=(--ssd-streaming)
+  if [ -n "$DS4_SSD_STREAMING_CACHE_EXPERTS" ]; then
+    SERVER_ARGS+=(--ssd-streaming-cache-experts "$DS4_SSD_STREAMING_CACHE_EXPERTS")
+  fi
 fi
 if [ "${#EXTRA_ARGS[@]}" -gt 0 ]; then
   SERVER_ARGS+=("${EXTRA_ARGS[@]}")
 fi
 
-append_log "start ds4-server with ssd streaming ($DS4_MODEL_QUANT)"
+mode_label="$MODEL_NAME"
+if [ "$SSD_STREAMING" -eq 1 ]; then
+  mode_label="$MODEL_NAME, ssd streaming"
+fi
+
+append_log "start ds4-server ($mode_label)"
 append_log "\$ cd $(printf '%q' "$DS4_ROOT") && $(printf '%q ' "$DS4_SERVER" "${SERVER_ARGS[@]}")"
 
 if [ "$FOREGROUND" -eq 1 ]; then
@@ -213,9 +244,13 @@ nohup "$DS4_SERVER" "${SERVER_ARGS[@]}" >>"$LOG_FILE" 2>&1 &
 child_pid=$!
 disown "$child_pid" 2>/dev/null || true
 
-write_state "$child_pid" "$MODEL_PATH" "$KV_DIR" "${SERVER_ARGS[@]}"
+write_state "$child_pid" "$MODEL_NAME" "$MODEL_PATH" "$DS4_KV_DISK_DIR" "$SSD_STREAMING" "${SERVER_ARGS[@]}"
 
-echo "ds4-server started with ssd streaming (pid $child_pid, quant $DS4_MODEL_QUANT)"
+if [ "$SSD_STREAMING" -eq 1 ]; then
+  echo "ds4-server started (pid $child_pid, model $MODEL_NAME, ssd streaming)"
+else
+  echo "ds4-server started (pid $child_pid, model $MODEL_NAME)"
+fi
 echo "log: $LOG_FILE"
 echo "state: $STATE_FILE"
 
