@@ -16,8 +16,8 @@ setopt promptsubst
 PROMPT='$(zprompt)'
 
 # Takumi guard
-export PIP_INDEX_URL=https://pypi.flatt.tech/simple/
-export UV_INDEX_URL=https://pypi.flatt.tech/simple/
+# export PIP_INDEX_URL=https://pypi.flatt.tech/simple/
+# export UV_INDEX_URL=https://pypi.flatt.tech/simple/
 
 # fzf (ripgrep と bat が必要)
 # export FZF_DEFAULT_COMMAND='rg --files'
@@ -266,3 +266,42 @@ todo-clean() {
     ztodo llm --done | fzf -m --header "Tab: 選択  Enter: 削除" | awk '{print $1}' | xargs -I{} ztodo rm {}
 }
 
+# Zigのバージョンを切り替える（未インストールの場合はダウンロードする）
+switch-zig() {
+    if [[ -z "$1" ]]; then
+        echo "ユーザーエラー: バージョンを指定してください。 (例: switch-zig 0.15.2)" >&2
+        return 1
+    fi
+
+    local version="$1"
+    local opt_dir="/Users/zztkm/.local/opt"
+    local bin_dir="/Users/zztkm/.local/bin"
+    local target_dir="${opt_dir}/zig-aarch64-macos-${version}"
+    local archive="zig-aarch64-macos-${version}.tar.xz"
+    local url="https://ziglang.org/download/${version}/${archive}"
+
+    # すでにインストール済みの場合は切り替えのみ行う
+    if [[ -d "$target_dir" ]]; then
+        echo "Zig ${version} はすでにインストールされています。リンクを切り替えます..."
+    else
+        echo "Zig ${version} をダウンロード中..."
+
+        # サブシェル内で実行し、現在のディレクトリに影響が出ないようにする
+        (
+            cd "$opt_dir" || exit 1
+            if ! curl -fLO "$url"; then
+                echo "エラー: Zig ${version} のダウンロードに失敗しました。バージョン名が正しいか確認してください。" >&2
+                exit 1
+            fi
+            echo "解凍中..."
+            tar -xf "$archive"
+            rm "$archive"
+        ) || return 1
+    fi
+
+    # シンボリックリンクの更新
+    ln -sf "${target_dir}/zig" "${bin_dir}/zig"
+
+    echo "切り替え完了！現在のバージョン:"
+    "${bin_dir}/zig" version
+}
