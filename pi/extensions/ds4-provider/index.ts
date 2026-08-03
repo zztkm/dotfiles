@@ -811,6 +811,30 @@ async function pruneLeases(): Promise<void> {
 	}
 }
 
+async function activeOtherLeases(): Promise<Lease[]> {
+	await pruneLeases();
+	const entries = await readdir(CLIENT_DIR).catch(() => [] as string[]);
+	const ownProcessStart = await getOwnProcessStart();
+	const leases: Lease[] = [];
+	for (const entry of entries) {
+		if (!entry.endsWith(".json")) continue;
+		const lease = await readJson<Lease>(join(CLIENT_DIR, entry));
+		if (!(await isLeaseForLiveProcess(lease))) continue;
+		if (lease!.pid === process.pid && lease!.processStart === ownProcessStart) continue;
+		leases.push(lease!);
+	}
+	return leases;
+}
+
+async function assertNoOtherActiveLeases(operation: string): Promise<void> {
+	const leases = await activeOtherLeases();
+	if (leases.length === 0) return;
+	const pids = leases.map((lease) => lease.pid).join(", ");
+	throw new Error(
+		`Cannot ${operation} while ${leases.length} other Pi session${leases.length === 1 ? " is" : "s are"} using ds4-server (pid${leases.length === 1 ? "" : "s"}: ${pids}).`,
+	);
+}
+
 async function removeOwnLease(): Promise<void> {
 	await removeFile(LEASE_FILE);
 }
@@ -1053,6 +1077,7 @@ async function ensureServerManagedInner(profileId: string, onStatus?: StatusCall
 					return;
 				}
 				if (serverMatchesProfile(state, profile)) return;
+				await assertNoOtherActiveLeases(`switch ds4-server from ${state!.profileId} to ${profile.id}`);
 				onStatus?.(`switching ds4-server to ${profile.id}`);
 				await stopServerPidLocked(state!.pid, `switch ds4-server to ${profile.id}`);
 			} else if (state?.pid) {
@@ -1111,6 +1136,7 @@ async function stopServerManually(): Promise<boolean> {
 	return withLock(async () => {
 		const state = await readState();
 		if (await isServerStateForLiveManaged(state)) {
+			await assertNoOtherActiveLeases("stop ds4-server");
 			await stopServerPidLocked(state!.pid, "manual stop from /ds4");
 			return true;
 		}
@@ -1238,7 +1264,21 @@ async function selectContextSize(pi: ExtensionAPI, ctx: ExtensionCommandContext)
 	}
 
 	const activeModelId = ctx.model?.provider === PROVIDER_ID ? ctx.model.id : undefined;
-	await saveContextPreference(useDefault ? undefined : nextContextTokens);
+	let restartProfileId: string | undefined;
+	await withLock(async () => {
+		await assertNoOtherActiveLeases("change the global ds4 context size");
+		const lockedState = await readState();
+		const lockedRunning =
+			lockedState && !lockedState.stopping && (await isServerStateForLiveManaged(lockedState));
+
+		await saveContextPreference(useDefault ? undefined : nextContextTokens);
+		if (lockedRunning && lockedState) {
+			restartProfileId = lockedState.profileId;
+			await stopServerPidLocked(lockedState.pid, `change ds4 context size to ${nextContextTokens}`);
+			await startServerLocked(profileForId(lockedState.profileId));
+		}
+	});
+
 	registerDs4Provider(pi);
 	if (activeModelId) {
 		const refreshedModel = ctx.modelRegistry.find(PROVIDER_ID, activeModelId);
@@ -1247,10 +1287,10 @@ async function selectContextSize(pi: ExtensionAPI, ctx: ExtensionCommandContext)
 		}
 	}
 
-	if (running && state) {
-		ctx.ui.setStatus("ds4", `restarting ds4-server (${state.profileId})`);
+	if (restartProfileId) {
+		ctx.ui.setStatus("ds4", `restarting ds4-server (${restartProfileId})`);
 		try {
-			await ensureServerManaged(state.profileId, (message) => ctx.ui.setStatus("ds4", message));
+			await waitForServerReady(restartProfileId, (message) => ctx.ui.setStatus("ds4", message));
 		} finally {
 			ctx.ui.setStatus("ds4", undefined);
 		}
@@ -1288,7 +1328,7 @@ function ds4Model(profile: ResolvedProfile): Model<ProviderProtocol> {
 		name: profile.name,
 		api: PROVIDER_API,
 		provider: PROVIDER_ID,
-		baseUrl: PROVIDER_API === "openai-responses" ? ENDPOINT.origin : ENDPOINT.apiBaseUrl,
+		baseUrl: ENDPOINT.apiBaseUrl,
 		reasoning: true,
 		thinkingLevelMap: {
 			off: "none",
@@ -1340,7 +1380,7 @@ function createDs4Provider(): Provider<ProviderProtocol> {
 	const provider = createProvider<ProviderProtocol>({
 		id: PROVIDER_ID,
 		name: "ds4 local",
-		baseUrl: PROVIDER_API === "openai-responses" ? ENDPOINT.origin : ENDPOINT.apiBaseUrl,
+		baseUrl: ENDPOINT.apiBaseUrl,
 		auth: {
 			apiKey: {
 				name: "Local ds4 server",
