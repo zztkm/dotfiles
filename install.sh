@@ -31,3 +31,11 @@ for script in "${PWD}/bin"/*; do
     chmod +x "$HOME/.local/bin/$script_name"
   fi
 done
+
+# Pi ds4 provider package
+if ! command -v pi >/dev/null 2>&1; then
+  echo "error: pi command not found" >&2
+  exit 1
+fi
+
+pi install "${PWD}/pi/extensions/ds4-provider"

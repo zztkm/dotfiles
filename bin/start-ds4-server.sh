@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Diagnostic helper for ds4-server.
+# Normal Pi usage is owned by ~/.pi/agent/extensions/ds4-provider.
+# Prefer /ds4 and /model inside Pi. Use this script only for smoke tests
+# outside Pi, and stop the process before returning to the extension.
 set -euo pipefail
 
 DS4_ROOT="${DS4_ROOT:-$HOME/dev/github.com/antirez/ds4}"
@@ -9,7 +13,7 @@ BASE_URL="${DS4_BASE_URL:-http://127.0.0.1:8000/v1}"
 READY_TIMEOUT_MS="${DS4_READY_TIMEOUT_MS:-600000}"
 
 DS4_SERVER="${DS4_SERVER_BINARY:-$DS4_ROOT/ds4-server}"
-DS4_CTX="${DS4_CTX:-100000}"
+DS4_CTX="${DS4_CTX:-262144}"
 DS4_KV_DISK_SPACE_MB="${DS4_KV_DISK_SPACE_MB:-8192}"
 DS4_KV_DISK_DIR="${DS4_KV_DISK_DIR:-$HOME/.ds4/kv-disk}"
 DS4_HOST="${DS4_HOST:-127.0.0.1}"
@@ -18,88 +22,91 @@ DS4_SSD_STREAMING_CACHE_EXPERTS="${DS4_SSD_STREAMING_CACHE_EXPERTS:-}"
 
 MODEL_NAME="${DS4_MODEL:-flash}"
 SSD_STREAMING=0
+DSPARK=0
 FOREGROUND=0
 WAIT_READY=0
+SHOW_STATUS=0
+DRY_RUN=0
 EXTRA_ARGS=()
 
 usage() {
   cat <<EOF
-Usage: start-ds4-server.sh [options] [-- extra ds4-server args]
+Usage: start-ds4-server.sh [--status] [--dry-run] [options] [-- extra ds4-server args]
 
-Start ds4-server: detached by default, logs to ~/.ds4/log,
-and records state in ~/.ds4/server.json.
+Diagnostic launcher for ds4-server. Pi's zztkm-ds4-provider extension owns
+normal startup/stop. This script marks state as managedBy=start-ds4-server.sh
+and will conflict with the extension until the process is stopped.
 
 Options:
-  --model flash|pro  Model to serve (default: flash)
+  --status           Print listener/state summary and exit
+  --dry-run          Print the would-be ds4-server command and exit
+  --model flash|flash-mxfp4|flash-q128-ablit|pro
   --streaming        Enable SSD streaming mode
-  -f, --foreground   Run in the foreground (do not detach)
+  --dspark           Enable DSpark (--mtp + --dspark)
+  -f, --foreground   Run in the foreground
   -w, --wait         Wait until GET /v1/models succeeds
   -h, --help         Show this help
-
-Environment:
-  DS4_MODEL_FLASH, DS4_MODEL_PRO   GGUF paths for each model variant
-  DS4_ROOT, DS4_DIR, DS4_SERVER_BINARY, DS4_MODEL
-  DS4_KV_DISK_DIR, DS4_LOG_FILE, DS4_STATE_FILE, DS4_READY_TIMEOUT_MS
-  DS4_SSD_STREAMING_CACHE_EXPERTS  Optional cache budget (e.g. 32GB)
 EOF
 }
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --status) SHOW_STATUS=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
     --model)
       if [ $# -lt 2 ]; then
-        echo "--model requires flash or pro" >&2
+        echo "--model requires flash, flash-mxfp4, flash-q128-ablit, or pro" >&2
         exit 1
       fi
       MODEL_NAME=$2
       shift 2
       ;;
-    --streaming)
-      SSD_STREAMING=1
-      shift
-      ;;
-    -f|--foreground)
-      FOREGROUND=1
-      shift
-      ;;
-    -w|--wait)
-      WAIT_READY=1
-      shift
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    --)
-      shift
-      EXTRA_ARGS=("$@")
-      break
-      ;;
-    *)
-      EXTRA_ARGS+=("$1")
-      shift
-      ;;
+    --streaming) SSD_STREAMING=1; shift ;;
+    --dspark) DSPARK=1; shift ;;
+    -f|--foreground) FOREGROUND=1; shift ;;
+    -w|--wait) WAIT_READY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    --) shift; EXTRA_ARGS=("$@"); break ;;
+    *) EXTRA_ARGS+=("$1"); shift ;;
   esac
 done
 
 model_path_for_name() {
   case "$1" in
     flash)
-      if [ -z "${DS4_MODEL_FLASH:-}" ]; then
-        echo "DS4_MODEL_FLASH is not set" >&2
-        return 1
-      fi
+      [ -n "${DS4_MODEL_FLASH:-}" ] || { echo "DS4_MODEL_FLASH is not set" >&2; return 1; }
       echo "$DS4_MODEL_FLASH"
       ;;
+    flash-mxfp4)
+      [ -n "${DS4_MODEL_FLASH_MXFP4:-}" ] || { echo "DS4_MODEL_FLASH_MXFP4 is not set" >&2; return 1; }
+      echo "$DS4_MODEL_FLASH_MXFP4"
+      ;;
+    flash-q128-ablit)
+      [ -n "${DS4_MODEL_FLASH_Q128_ABLIT:-}" ] || { echo "DS4_MODEL_FLASH_Q128_ABLIT is not set" >&2; return 1; }
+      echo "$DS4_MODEL_FLASH_Q128_ABLIT"
+      ;;
     pro)
-      if [ -z "${DS4_MODEL_PRO:-}" ]; then
-        echo "DS4_MODEL_PRO is not set" >&2
-        return 1
-      fi
+      [ -n "${DS4_MODEL_PRO:-}" ] || { echo "DS4_MODEL_PRO is not set" >&2; return 1; }
       echo "$DS4_MODEL_PRO"
       ;;
     *)
-      echo "unsupported model=$1 (expected flash or pro)" >&2
+      echo "unsupported model=$1" >&2
+      return 1
+      ;;
+  esac
+}
+
+mtp_path_for_name() {
+  case "$1" in
+    flash-q128-ablit)
+      [ -n "${DS4_MODEL_FLASH_Q128_ABLIT_MTP:-}" ] || {
+        echo "DS4_MODEL_FLASH_Q128_ABLIT_MTP is not set (required with --dspark)" >&2
+        return 1
+      }
+      echo "$DS4_MODEL_FLASH_Q128_ABLIT_MTP"
+      ;;
+    *)
+      echo "--dspark is not configured for model=$1" >&2
       return 1
       ;;
   esac
@@ -126,23 +133,101 @@ find_ds4_server_pid() {
   return 1
 }
 
+if [ "$SHOW_STATUS" -eq 1 ]; then
+  if existing_pid=$(find_ds4_server_pid); then
+    echo "ds4-server listening on port $DS4_PORT (pid $existing_pid)"
+    ps -p "$existing_pid" -o pid=,args= 2>/dev/null || true
+  else
+    echo "no ds4-server listening on port $DS4_PORT"
+  fi
+  if [ -f "$STATE_FILE" ]; then
+    echo "state: $STATE_FILE"
+    python3 -m json.tool "$STATE_FILE" 2>/dev/null || cat "$STATE_FILE"
+  else
+    echo "state: (missing) $STATE_FILE"
+  fi
+  exit 0
+fi
+
+MODEL_PATH=$(model_path_for_name "$MODEL_NAME")
+MTP_PATH=""
+if [ "$DSPARK" -eq 1 ]; then
+  MTP_PATH=$(mtp_path_for_name "$MODEL_NAME")
+fi
+
+if [ ! -x "$DS4_SERVER" ]; then
+  echo "Cannot execute ds4-server at $DS4_SERVER" >&2
+  exit 1
+fi
+if [ ! -f "$MODEL_PATH" ]; then
+  echo "Model not found: $MODEL_PATH" >&2
+  exit 1
+fi
+if [ "$DSPARK" -eq 1 ] && [ ! -f "$MTP_PATH" ]; then
+  echo "MTP model not found: $MTP_PATH" >&2
+  exit 1
+fi
+
+mkdir -p "$DS4_KV_DISK_DIR"
+
+SERVER_ARGS=(
+  --model "$MODEL_PATH"
+  --ctx "$DS4_CTX"
+  --kv-disk-space-mb "$DS4_KV_DISK_SPACE_MB"
+  --kv-disk-dir "$DS4_KV_DISK_DIR"
+  --host "$DS4_HOST"
+  --port "$DS4_PORT"
+)
+if [ "$SSD_STREAMING" -eq 1 ]; then
+  SERVER_ARGS+=(--ssd-streaming)
+  if [ -n "$DS4_SSD_STREAMING_CACHE_EXPERTS" ]; then
+    SERVER_ARGS+=(--ssd-streaming-cache-experts "$DS4_SSD_STREAMING_CACHE_EXPERTS")
+  fi
+fi
+if [ "$DSPARK" -eq 1 ]; then
+  SERVER_ARGS+=(--mtp "$MTP_PATH" --dspark)
+fi
+if [ "${#EXTRA_ARGS[@]}" -gt 0 ]; then
+  SERVER_ARGS+=("${EXTRA_ARGS[@]}")
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  printf 'cd %q && %q' "$DS4_ROOT" "$DS4_SERVER"
+  printf ' %q' "${SERVER_ARGS[@]}"
+  printf '\n'
+  exit 0
+fi
+
+if existing_pid=$(find_ds4_server_pid); then
+  echo "ds4-server already running (pid $existing_pid)"
+  echo "Use --status for details. Prefer Pi /ds4 for managed lifecycle."
+  exit 0
+fi
+
+echo "warning: starting a diagnostic ds4-server outside Pi." >&2
+echo "warning: stop it before using zztkm-ds4-provider (/ds4)." >&2
+
 write_state() {
   local pid=$1
   local model_name=$2
   local model_path=$3
-  local kv_dir=$4
-  local streaming=$5
-  shift 5
+  local mtp_path=$4
+  local kv_dir=$5
+  local streaming=$6
+  local dspark=$7
+  shift 7
   local -a server_args=("$@")
-  local now started_at_iso args_json streaming_json
+  local now started_at_iso args_json streaming_json dspark_json mtp_json
 
   now=$(date +%s)000
   started_at_iso=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
   args_json=$(printf '%s\n' "${server_args[@]}" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().splitlines()))')
-  if [ "$streaming" -eq 1 ]; then
-    streaming_json="true"
+  if [ "$streaming" -eq 1 ]; then streaming_json="true"; else streaming_json="false"; fi
+  if [ "$dspark" -eq 1 ]; then dspark_json="true"; else dspark_json="false"; fi
+  if [ -n "$mtp_path" ]; then
+    mtp_json=$(printf '%s' "$mtp_path" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')
   else
-    streaming_json="false"
+    mtp_json="null"
   fi
 
   mkdir -p "$DS4_DIR"
@@ -158,8 +243,10 @@ write_state() {
   "startedAtIso": "$started_at_iso",
   "model": "$model_name",
   "modelPath": "$model_path",
+  "mtpPath": $mtp_json,
   "kvDir": "$kv_dir",
-  "ssdStreaming": $streaming_json
+  "ssdStreaming": $streaming_json,
+  "dspark": $dspark_json
 }
 EOF
 }
@@ -190,48 +277,11 @@ wait_ready() {
   done
 }
 
-MODEL_PATH=$(model_path_for_name "$MODEL_NAME")
-
-if [ ! -x "$DS4_SERVER" ]; then
-  echo "Cannot execute ds4-server at $DS4_SERVER" >&2
-  exit 1
-fi
-if [ ! -f "$MODEL_PATH" ]; then
-  echo "Model not found: $MODEL_PATH" >&2
-  exit 1
-fi
-
-mkdir -p "$DS4_KV_DISK_DIR"
-
-if existing_pid=$(find_ds4_server_pid); then
-  echo "ds4-server already running (pid $existing_pid)"
-  exit 0
-fi
-
-SERVER_ARGS=(
-  --model "$MODEL_PATH"
-  --ctx "$DS4_CTX"
-  --kv-disk-space-mb "$DS4_KV_DISK_SPACE_MB"
-  --kv-disk-dir "$DS4_KV_DISK_DIR"
-  --host "$DS4_HOST"
-  --port "$DS4_PORT"
-)
-if [ "$SSD_STREAMING" -eq 1 ]; then
-  SERVER_ARGS+=(--ssd-streaming)
-  if [ -n "$DS4_SSD_STREAMING_CACHE_EXPERTS" ]; then
-    SERVER_ARGS+=(--ssd-streaming-cache-experts "$DS4_SSD_STREAMING_CACHE_EXPERTS")
-  fi
-fi
-if [ "${#EXTRA_ARGS[@]}" -gt 0 ]; then
-  SERVER_ARGS+=("${EXTRA_ARGS[@]}")
-fi
-
 mode_label="$MODEL_NAME"
-if [ "$SSD_STREAMING" -eq 1 ]; then
-  mode_label="$MODEL_NAME, ssd streaming"
-fi
+[ "$SSD_STREAMING" -eq 1 ] && mode_label="$mode_label, ssd streaming"
+[ "$DSPARK" -eq 1 ] && mode_label="$mode_label, dspark"
 
-append_log "start ds4-server ($mode_label)"
+append_log "diagnostic start ds4-server ($mode_label)"
 append_log "\$ cd $(printf '%q' "$DS4_ROOT") && $(printf '%q ' "$DS4_SERVER" "${SERVER_ARGS[@]}")"
 
 if [ "$FOREGROUND" -eq 1 ]; then
@@ -244,13 +294,9 @@ nohup "$DS4_SERVER" "${SERVER_ARGS[@]}" >>"$LOG_FILE" 2>&1 &
 child_pid=$!
 disown "$child_pid" 2>/dev/null || true
 
-write_state "$child_pid" "$MODEL_NAME" "$MODEL_PATH" "$DS4_KV_DISK_DIR" "$SSD_STREAMING" "${SERVER_ARGS[@]}"
+write_state "$child_pid" "$MODEL_NAME" "$MODEL_PATH" "$MTP_PATH" "$DS4_KV_DISK_DIR" "$SSD_STREAMING" "$DSPARK" "${SERVER_ARGS[@]}"
 
-if [ "$SSD_STREAMING" -eq 1 ]; then
-  echo "ds4-server started (pid $child_pid, model $MODEL_NAME, ssd streaming)"
-else
-  echo "ds4-server started (pid $child_pid, model $MODEL_NAME)"
-fi
+echo "ds4-server started (pid $child_pid, $mode_label) [diagnostic]"
 echo "log: $LOG_FILE"
 echo "state: $STATE_FILE"
 
