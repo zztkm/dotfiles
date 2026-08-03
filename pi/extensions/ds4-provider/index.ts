@@ -2,6 +2,7 @@ import { createProvider, lazyStream, type Model, type Provider, type ProviderStr
 import { openAICompletionsApi, openAIResponsesApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import { closeSync, constants, openSync, readFileSync } from "node:fs";
 import {
 	access,
@@ -16,7 +17,6 @@ import {
 	unlink,
 	writeFile,
 } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -115,6 +115,10 @@ type Lease = {
 	updatedAtIso: string;
 };
 
+type RuntimePreferences = {
+	contextTokens?: number;
+};
+
 type StatusCallback = (message: string | undefined) => void;
 
 const HEARTBEAT_MS = 10_000;
@@ -128,6 +132,8 @@ const WATCHDOG_POLL_MS = 2_000;
 const LOG_TAIL_BYTES = 256 * 1024;
 const LOG_MAX_LINES = 2_000;
 
+// --- utilities ---
+
 const sleep = (ms: number) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 
 function describeError(error: unknown): string {
@@ -140,6 +146,22 @@ function expandPath(value: string): string {
 	if (value.startsWith("~")) return join(homedir(), value.slice(1));
 	return resolve(value);
 }
+
+function shellQuote(value: string): string {
+	return /^[A-Za-z0-9_./:=+-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+const ESC = String.fromCharCode(0x1b);
+const BEL = String.fromCharCode(0x07);
+const ANSI_RE = new RegExp(
+	`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${BEL}]*(?:${BEL}|${ESC}\\\\)|_[^${BEL}]*(?:${BEL}|${ESC}\\\\))`,
+	"g",
+);
+function stripAnsi(value: string): string {
+	return value.replace(ANSI_RE, "");
+}
+
+// --- settings ---
 
 function settingsKeyForEnv(envName: string): string {
 	return envName
@@ -376,10 +398,6 @@ const WATCHDOG_SCRIPT = configString("DS4_WATCHDOG_SCRIPT")
 	? expandPath(configString("DS4_WATCHDOG_SCRIPT")!)
 	: join(EXTENSION_DIR, WATCHDOG_SCRIPT_NAME);
 
-type RuntimePreferences = {
-	contextTokens?: number;
-};
-
 const CONTEXT_PRESETS = [
 	{ label: "128K", tokens: 131_072 },
 	{ label: "256K", tokens: 262_144 },
@@ -402,19 +420,7 @@ let availableProfiles = new Map<string, ResolvedProfile>();
 let serverContextTokens = SETTINGS.contextTokens;
 let contextPreferenceActive = false;
 
-function shellQuote(value: string): string {
-	return /^[A-Za-z0-9_./:=+-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function isPidAlive(pid: unknown): pid is number {
-	if (typeof pid !== "number" || !Number.isFinite(pid) || pid <= 0) return false;
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error: any) {
-		return error?.code === "EPERM";
-	}
-}
+// --- filesystem ---
 
 async function readJson<T>(file: string): Promise<T | undefined> {
 	try {
@@ -430,6 +436,35 @@ async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
 	await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, "utf8");
 	await rename(tmp, file);
 }
+
+async function removeFile(file: string): Promise<void> {
+	try {
+		await unlink(file);
+	} catch (error: any) {
+		if (error?.code !== "ENOENT") throw error;
+	}
+}
+
+async function appendLog(text: string): Promise<void> {
+	await mkdir(DS4_DIR, { recursive: true });
+	await appendFile(LOG_FILE, text, "utf8");
+}
+
+async function ensureDirs(): Promise<void> {
+	await mkdir(CLIENT_DIR, { recursive: true });
+	await mkdir(SETTINGS.kvDiskDir, { recursive: true });
+}
+
+async function pathExists(path: string): Promise<boolean> {
+	try {
+		const info = await stat(path);
+		return info.isFile() && info.size > 0;
+	} catch {
+		return false;
+	}
+}
+
+// --- preferences ---
 
 async function readRuntimePreferences(): Promise<RuntimePreferences> {
 	try {
@@ -474,32 +509,94 @@ async function saveContextPreference(contextTokens: number | undefined): Promise
 	serverContextTokens = contextTokens ?? SETTINGS.contextTokens;
 }
 
-async function removeFile(file: string): Promise<void> {
+// --- process ---
+
+function isPidAlive(pid: unknown): pid is number {
+	if (typeof pid !== "number" || !Number.isFinite(pid) || pid <= 0) return false;
 	try {
-		await unlink(file);
+		process.kill(pid, 0);
+		return true;
 	} catch (error: any) {
-		if (error?.code !== "ENOENT") throw error;
+		return error?.code === "EPERM";
 	}
 }
 
-async function appendLog(text: string): Promise<void> {
-	await mkdir(DS4_DIR, { recursive: true });
-	await appendFile(LOG_FILE, text, "utf8");
+async function execCapture(command: string, args: string[], timeoutMs = 2_000): Promise<string | undefined> {
+	return new Promise((resolvePromise) => {
+		let stdout = "";
+		let stderr = "";
+		let settled = false;
+		let child: ChildProcess;
+		const finish = (value: string | undefined) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timeout);
+			resolvePromise(value);
+		};
+		const timeout = setTimeout(() => {
+			try {
+				child?.kill("SIGTERM");
+			} catch {}
+			finish(undefined);
+		}, timeoutMs);
+		timeout.unref?.();
+		try {
+			child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+		} catch {
+			finish(undefined);
+			return;
+		}
+		child.stdout?.setEncoding("utf8");
+		child.stderr?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk) => (stdout += chunk));
+		child.stderr?.on("data", (chunk) => (stderr += chunk));
+		child.on("error", () => finish(undefined));
+		child.on("close", (code) => finish(code === 0 ? stdout : stdout || stderr || undefined));
+	});
 }
 
-async function ensureDirs(): Promise<void> {
-	await mkdir(CLIENT_DIR, { recursive: true });
-	await mkdir(SETTINGS.kvDiskDir, { recursive: true });
+async function processArgs(pid: number): Promise<string | undefined> {
+	return (await execCapture("ps", ["-p", String(pid), "-o", "args="], 2_000))?.trim();
 }
 
-async function pathExists(path: string): Promise<boolean> {
-	try {
-		const info = await stat(path);
-		return info.isFile() && info.size > 0;
-	} catch {
-		return false;
+async function processStart(pid: number): Promise<string | undefined> {
+	return (await execCapture("ps", ["-p", String(pid), "-o", "lstart="], 2_000))?.trim() || undefined;
+}
+
+async function getOwnProcessStart(): Promise<string> {
+	ownProcessStart ??= (await processStart(process.pid)) ?? "unknown";
+	return ownProcessStart;
+}
+
+async function looksLikeDs4Server(pid: number): Promise<boolean> {
+	const args = await processArgs(pid);
+	return !!args && /(^|[/\s])ds4-server(\s|$)/.test(args);
+}
+
+async function processStartMatches(pid: number, expected: string | undefined): Promise<boolean> {
+	if (!expected || expected === "unknown") return true;
+	const currentStart = await processStart(pid);
+	return !!currentStart && currentStart === expected;
+}
+
+async function findListeningPids(port = ENDPOINT.port): Promise<number[]> {
+	const output = await execCapture("lsof", ["-nP", `-tiTCP:${port}`, "-sTCP:LISTEN"], 2_000);
+	const pids: number[] = [];
+	for (const line of (output ?? "").split(/\r?\n/)) {
+		const pid = Number(line.trim());
+		if (Number.isInteger(pid) && isPidAlive(pid) && !pids.includes(pid)) pids.push(pid);
 	}
+	return pids;
 }
+
+async function findListeningDs4ServerPid(): Promise<number | undefined> {
+	for (const pid of await findListeningPids()) {
+		if (await looksLikeDs4Server(pid)) return pid;
+	}
+	return undefined;
+}
+
+// --- profiles ---
 
 async function discoverAvailableProfiles(): Promise<Map<string, ResolvedProfile>> {
 	const available = new Map<string, ResolvedProfile>();
@@ -567,86 +664,7 @@ function profileFingerprint(profile: ResolvedProfile, args: string[]): string {
 		.slice(0, 16);
 }
 
-async function execCapture(command: string, args: string[], timeoutMs = 2_000): Promise<string | undefined> {
-	return new Promise((resolvePromise) => {
-		let stdout = "";
-		let stderr = "";
-		let settled = false;
-		let child: ChildProcess;
-		const finish = (value: string | undefined) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timeout);
-			resolvePromise(value);
-		};
-		const timeout = setTimeout(() => {
-			try {
-				child?.kill("SIGTERM");
-			} catch {}
-			finish(undefined);
-		}, timeoutMs);
-		timeout.unref?.();
-		try {
-			child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
-		} catch {
-			finish(undefined);
-			return;
-		}
-		child.stdout?.setEncoding("utf8");
-		child.stderr?.setEncoding("utf8");
-		child.stdout?.on("data", (chunk) => (stdout += chunk));
-		child.stderr?.on("data", (chunk) => (stderr += chunk));
-		child.on("error", () => finish(undefined));
-		child.on("close", (code) => finish(code === 0 ? stdout : stdout || stderr || undefined));
-	});
-}
-
-async function processArgs(pid: number): Promise<string | undefined> {
-	return (await execCapture("ps", ["-p", String(pid), "-o", "args="], 2_000))?.trim();
-}
-
-async function processStart(pid: number): Promise<string | undefined> {
-	return (await execCapture("ps", ["-p", String(pid), "-o", "lstart="], 2_000))?.trim() || undefined;
-}
-
-async function getOwnProcessStart(): Promise<string> {
-	ownProcessStart ??= (await processStart(process.pid)) ?? "unknown";
-	return ownProcessStart;
-}
-
-async function looksLikeDs4Server(pid: number): Promise<boolean> {
-	const args = await processArgs(pid);
-	return !!args && /(^|[/\s])ds4-server(\s|$)/.test(args);
-}
-
-async function processStartMatches(pid: number, expected: string | undefined): Promise<boolean> {
-	if (!expected || expected === "unknown") return true;
-	const currentStart = await processStart(pid);
-	return !!currentStart && currentStart === expected;
-}
-
-async function isServerStateForLiveManaged(state: ServerState | undefined): Promise<boolean> {
-	if (!state || state.managedBy !== MANAGED_BY || !isPidAlive(state.pid)) return false;
-	if (!(await looksLikeDs4Server(state.pid))) return false;
-	return processStartMatches(state.pid, state.processStart);
-}
-
-async function findListeningPids(port = ENDPOINT.port): Promise<number[]> {
-	const output = await execCapture("lsof", ["-nP", `-tiTCP:${port}`, "-sTCP:LISTEN"], 2_000);
-	const pids: number[] = [];
-	for (const line of (output ?? "").split(/\r?\n/)) {
-		const pid = Number(line.trim());
-		if (Number.isInteger(pid) && isPidAlive(pid) && !pids.includes(pid)) pids.push(pid);
-	}
-	return pids;
-}
-
-async function findListeningDs4ServerPid(): Promise<number | undefined> {
-	for (const pid of await findListeningPids()) {
-		if (await looksLikeDs4Server(pid)) return pid;
-	}
-	return undefined;
-}
+// --- lock & server state ---
 
 async function isLockDirStale(lockDir: string): Promise<boolean> {
 	const owner = await readJson<{ pid?: number; processStart?: string }>(join(lockDir, "owner.json"));
@@ -706,6 +724,12 @@ async function clearState(): Promise<void> {
 	await removeFile(STATE_FILE);
 }
 
+async function isServerStateForLiveManaged(state: ServerState | undefined): Promise<boolean> {
+	if (!state || state.managedBy !== MANAGED_BY || !isPidAlive(state.pid)) return false;
+	if (!(await looksLikeDs4Server(state.pid))) return false;
+	return processStartMatches(state.pid, state.processStart);
+}
+
 async function checkHttpReady(): Promise<boolean> {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), HTTP_CHECK_TIMEOUT_MS);
@@ -733,6 +757,8 @@ async function waitForPidExit(pid: number, timeoutMs: number): Promise<boolean> 
 	}
 	return !isPidAlive(pid);
 }
+
+// --- lease & watchdog ---
 
 async function isLeaseForLiveProcess(lease: Lease | undefined): Promise<boolean> {
 	if (!lease || lease.managedBy !== MANAGED_BY || lease.usesDs4 !== true) return false;
@@ -846,6 +872,8 @@ async function activateLease(): Promise<void> {
 	await ensureWatchdog();
 	startHeartbeat();
 }
+
+// --- server lifecycle ---
 
 async function stopServerPidLocked(pid: number, reason: string): Promise<void> {
 	const previous = await readState();
@@ -1096,6 +1124,8 @@ async function stopServerManually(): Promise<boolean> {
 	});
 }
 
+// --- status & logs ---
+
 async function statusText(): Promise<string> {
 	const state = await readState();
 	const running = state && !state.stopping && (await isServerStateForLiveManaged(state));
@@ -1119,16 +1149,6 @@ async function statusText(): Promise<string> {
 		lines.push(foreign ? `server: foreign/unmanaged pid=${foreign} on port ${ENDPOINT.port}` : "server: stopped");
 	}
 	return lines.join("\n");
-}
-
-const ESC = String.fromCharCode(0x1b);
-const BEL = String.fromCharCode(0x07);
-const ANSI_RE = new RegExp(
-	`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${BEL}]*(?:${BEL}|${ESC}\\\\)|_[^${BEL}]*(?:${BEL}|${ESC}\\\\))`,
-	"g",
-);
-function stripAnsi(value: string): string {
-	return value.replace(ANSI_RE, "");
 }
 
 async function readLogTail(): Promise<string[]> {
@@ -1166,6 +1186,8 @@ async function showDs4Log(ctx: ExtensionCommandContext): Promise<void> {
 	}
 	ctx.ui.notify(lines.slice(-60).join("\n"), "info");
 }
+
+// --- context size UI ---
 
 function contextPresetLabel(label: string, tokens: number, current: boolean): string {
 	return `${label} — ${tokens.toLocaleString("en-US")} tokens${current ? " (current)" : ""}`;
@@ -1241,77 +1263,7 @@ async function selectContextSize(pi: ExtensionAPI, ctx: ExtensionCommandContext)
 	);
 }
 
-function registerDs4Command(pi: ExtensionAPI): void {
-	pi.registerCommand("ds4", {
-		description: "Manage local ds4-server profiles and context size",
-		handler: async (args, ctx) => {
-			if (!ctx.hasUI) return;
-			const arg = (args ?? "").trim().toLowerCase();
-			const action = arg || (await ctx.ui.select("ds4", ["status", "start", "stop", "context", "log", "reload"]));
-			if (!action) return;
-
-			if (action === "status") {
-				ctx.ui.notify(await statusText(), "info");
-				return;
-			}
-			if (action === "context") {
-				try {
-					await selectContextSize(pi, ctx);
-				} catch (error) {
-					ctx.ui.notify(`Could not change context size: ${describeError(error)}`, "error");
-				}
-				return;
-			}
-			if (action === "log") {
-				await showDs4Log(ctx);
-				return;
-			}
-			if (action === "reload") {
-				availableProfiles = await discoverAvailableProfiles();
-				registerDs4Provider(pi);
-				ctx.ui.notify(`Reloaded ds4 profiles: ${[...availableProfiles.keys()].join(", ") || "(none)"}`, "info");
-				return;
-			}
-			if (action === "stop") {
-				ctx.ui.setStatus("ds4", "stopping ds4-server");
-				try {
-					const stopped = await stopServerManually();
-					ctx.ui.notify(stopped ? "ds4-server stopped" : "ds4-server is not running", "info");
-				} catch (error) {
-					ctx.ui.notify(`Could not stop ds4-server: ${describeError(error)}`, "error");
-				} finally {
-					ctx.ui.setStatus("ds4", undefined);
-				}
-				return;
-			}
-			if (action === "start") {
-				const available = [...availableProfiles.values()];
-				if (available.length === 0) {
-					ctx.ui.notify(`No available ds4 profiles. Check GGUF paths in ${SETTINGS.settingsPath}`, "warning");
-					return;
-				}
-				const activeId = ctx.model?.provider === PROVIDER_ID ? ctx.model.id : undefined;
-				let profileId = activeId && availableProfiles.has(activeId) ? activeId : undefined;
-				if (!profileId) {
-					const labels = available.map((p) => `${p.id} — ${p.name}`);
-					const selected = await ctx.ui.select("Start ds4-server with profile", labels);
-					profileId = available.find((p) => `${p.id} — ${p.name}` === selected)?.id;
-				}
-				if (!profileId) return;
-				ctx.ui.setStatus("ds4", `starting ds4-server (${profileId})`);
-				try {
-					await ensureServerManaged(profileId, (message) => ctx.ui.setStatus("ds4", message));
-					registerDs4Provider(pi);
-					ctx.ui.notify("ds4-server ready", "info");
-				} catch (error) {
-					ctx.ui.notify(`Could not start ds4-server: ${describeError(error)}`, "error");
-				} finally {
-					ctx.ui.setStatus("ds4", undefined);
-				}
-			}
-		},
-	});
-}
+// --- provider ---
 
 function modelCompat(): Model<ProviderProtocol>["compat"] {
 	if (PROVIDER_API === "openai-completions") {
@@ -1416,6 +1368,82 @@ function createDs4Provider(): Provider<ProviderProtocol> {
 function registerDs4Provider(pi: ExtensionAPI): void {
 	pi.registerProvider(createDs4Provider());
 }
+
+// --- commands ---
+
+function registerDs4Command(pi: ExtensionAPI): void {
+	pi.registerCommand("ds4", {
+		description: "Manage local ds4-server profiles and context size",
+		handler: async (args, ctx) => {
+			if (!ctx.hasUI) return;
+			const arg = (args ?? "").trim().toLowerCase();
+			const action = arg || (await ctx.ui.select("ds4", ["status", "start", "stop", "context", "log", "reload"]));
+			if (!action) return;
+
+			if (action === "status") {
+				ctx.ui.notify(await statusText(), "info");
+				return;
+			}
+			if (action === "context") {
+				try {
+					await selectContextSize(pi, ctx);
+				} catch (error) {
+					ctx.ui.notify(`Could not change context size: ${describeError(error)}`, "error");
+				}
+				return;
+			}
+			if (action === "log") {
+				await showDs4Log(ctx);
+				return;
+			}
+			if (action === "reload") {
+				availableProfiles = await discoverAvailableProfiles();
+				registerDs4Provider(pi);
+				ctx.ui.notify(`Reloaded ds4 profiles: ${[...availableProfiles.keys()].join(", ") || "(none)"}`, "info");
+				return;
+			}
+			if (action === "stop") {
+				ctx.ui.setStatus("ds4", "stopping ds4-server");
+				try {
+					const stopped = await stopServerManually();
+					ctx.ui.notify(stopped ? "ds4-server stopped" : "ds4-server is not running", "info");
+				} catch (error) {
+					ctx.ui.notify(`Could not stop ds4-server: ${describeError(error)}`, "error");
+				} finally {
+					ctx.ui.setStatus("ds4", undefined);
+				}
+				return;
+			}
+			if (action === "start") {
+				const available = [...availableProfiles.values()];
+				if (available.length === 0) {
+					ctx.ui.notify(`No available ds4 profiles. Check GGUF paths in ${SETTINGS.settingsPath}`, "warning");
+					return;
+				}
+				const activeId = ctx.model?.provider === PROVIDER_ID ? ctx.model.id : undefined;
+				let profileId = activeId && availableProfiles.has(activeId) ? activeId : undefined;
+				if (!profileId) {
+					const labels = available.map((p) => `${p.id} — ${p.name}`);
+					const selected = await ctx.ui.select("Start ds4-server with profile", labels);
+					profileId = available.find((p) => `${p.id} — ${p.name}` === selected)?.id;
+				}
+				if (!profileId) return;
+				ctx.ui.setStatus("ds4", `starting ds4-server (${profileId})`);
+				try {
+					await ensureServerManaged(profileId, (message) => ctx.ui.setStatus("ds4", message));
+					registerDs4Provider(pi);
+					ctx.ui.notify("ds4-server ready", "info");
+				} catch (error) {
+					ctx.ui.notify(`Could not start ds4-server: ${describeError(error)}`, "error");
+				} finally {
+					ctx.ui.setStatus("ds4", undefined);
+				}
+			}
+		},
+	});
+}
+
+// --- extension entry ---
 
 export default async function (pi: ExtensionAPI) {
 	runtimeDisposed = false;
