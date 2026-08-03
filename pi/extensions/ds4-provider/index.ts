@@ -1,10 +1,4 @@
-import {
-	createProvider,
-	lazyStream,
-	type Model,
-	type Provider,
-	type ProviderStreams,
-} from "@earendil-works/pi-ai";
+import { createProvider, lazyStream, type Model, type Provider, type ProviderStreams } from "@earendil-works/pi-ai";
 import { openAICompletionsApi, openAIResponsesApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -133,7 +127,6 @@ const SHUTDOWN_GRACE_MS = 60_000;
 const WATCHDOG_POLL_MS = 2_000;
 const LOG_TAIL_BYTES = 256 * 1024;
 const LOG_MAX_LINES = 2_000;
-const LOG_POLL_MS = 1_000;
 
 const sleep = (ms: number) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 
@@ -149,7 +142,10 @@ function expandPath(value: string): string {
 }
 
 function settingsKeyForEnv(envName: string): string {
-	return envName.replace(/^DS4_/, "").toLowerCase().replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
+	return envName
+		.replace(/^DS4_/, "")
+		.toLowerCase()
+		.replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase());
 }
 
 function readRawSettings(): { path: string; data: Record<string, unknown> } {
@@ -243,8 +239,7 @@ function parseProfiles(raw: unknown): ProfileConfig[] {
 			mtpPath: typeof mtpPath === "string" && mtpPath.trim() ? mtpPath : undefined,
 			dspark: Boolean(profile.dspark),
 			ssdStreaming: Boolean(profile.ssdStreaming ?? profile.ssd_streaming),
-			ssdStreamingCacheExperts:
-				typeof cacheExperts === "string" && cacheExperts.trim() ? cacheExperts : undefined,
+			ssdStreamingCacheExperts: typeof cacheExperts === "string" && cacheExperts.trim() ? cacheExperts : undefined,
 			prefillChunk:
 				typeof prefillChunk === "number" && Number.isInteger(prefillChunk) && prefillChunk > 0
 					? prefillChunk
@@ -398,7 +393,6 @@ let startupPromise: Promise<void> | undefined;
 let startupProfileId: string | undefined;
 let ownProcessStart: string | undefined;
 let leaseStartedAt = Date.now();
-let leaseActive = false;
 let watchdogStarted = false;
 let runtimeDisposed = false;
 let shuttingDown = false;
@@ -449,9 +443,7 @@ async function readRuntimePreferences(): Promise<RuntimePreferences> {
 			(!Number.isInteger(preferences.contextTokens) ||
 				!CONTEXT_PRESETS.some((preset) => preset.tokens === preferences.contextTokens))
 		) {
-			throw new Error(
-				`contextTokens must be one of: ${CONTEXT_PRESETS.map((preset) => preset.tokens).join(", ")}`,
-			);
+			throw new Error(`contextTokens must be one of: ${CONTEXT_PRESETS.map((preset) => preset.tokens).join(", ")}`);
 		}
 		return preferences;
 	} catch (error: any) {
@@ -795,7 +787,6 @@ async function pruneLeases(): Promise<void> {
 
 async function removeOwnLease(): Promise<void> {
 	await removeFile(LEASE_FILE);
-	leaseActive = false;
 }
 
 async function hasRunningWatchdog(): Promise<boolean> {
@@ -851,7 +842,6 @@ async function ensureWatchdog(): Promise<void> {
 async function activateLease(): Promise<void> {
 	await ensureDirs();
 	await touchLease();
-	leaseActive = true;
 	await pruneLeases();
 	await ensureWatchdog();
 	startHeartbeat();
@@ -1021,38 +1011,42 @@ async function ensureServerManagedInner(profileId: string, onStatus?: StatusCall
 		);
 	}
 
-	await withLock(async () => {
-		await activateLease();
-		if (runtimeDisposed || shuttingDown) return;
-		await touchLease();
-		await pruneLeases();
+	await withLock(
+		async () => {
+			await activateLease();
+			if (runtimeDisposed || shuttingDown) return;
+			await touchLease();
+			await pruneLeases();
 
-		const state = await readState();
-		if (await isServerStateForLiveManaged(state)) {
-			if (state!.stopping) {
-				stoppingPid = state!.pid;
-				return;
+			const state = await readState();
+			if (await isServerStateForLiveManaged(state)) {
+				if (state!.stopping) {
+					stoppingPid = state!.pid;
+					return;
+				}
+				if (serverMatchesProfile(state, profile)) return;
+				onStatus?.(`switching ds4-server to ${profile.id}`);
+				await stopServerPidLocked(state!.pid, `switch ds4-server to ${profile.id}`);
+			} else if (state?.pid) {
+				await clearState();
 			}
-			if (serverMatchesProfile(state, profile)) return;
-			onStatus?.(`switching ds4-server to ${profile.id}`);
-			await stopServerPidLocked(state!.pid, `switch ds4-server to ${profile.id}`);
-		} else if (state?.pid) {
-			await clearState();
-		}
 
-		const foreignPid = await findListeningDs4ServerPid();
-		if (foreignPid) {
-			const foreignState = await readState();
-			const owner = foreignState?.managedBy ?? "unknown/unmanaged";
-			const args = await processArgs(foreignPid);
-			throw new Error(
-				`Port ${ENDPOINT.port} is already used by ds4-server pid=${foreignPid} (managedBy=${owner}${args ? `; ${args}` : ""}). Stop it manually before starting a profile from this extension.`,
-			);
-		}
+			const foreignPid = await findListeningDs4ServerPid();
+			if (foreignPid) {
+				const foreignState = await readState();
+				const owner = foreignState?.managedBy ?? "unknown/unmanaged";
+				const args = await processArgs(foreignPid);
+				throw new Error(
+					`Port ${ENDPOINT.port} is already used by ds4-server pid=${foreignPid} (managedBy=${owner}${args ? `; ${args}` : ""}). Stop it manually before starting a profile from this extension.`,
+				);
+			}
 
-		onStatus?.(`starting ds4-server (${profile.id})`);
-		await startServerLocked(profile);
-	}, STARTUP_LOCK_TIMEOUT_MS, true);
+			onStatus?.(`starting ds4-server (${profile.id})`);
+			await startServerLocked(profile);
+		},
+		STARTUP_LOCK_TIMEOUT_MS,
+		true,
+	);
 
 	if (runtimeDisposed || shuttingDown) return;
 	if (stoppingPid) {
@@ -1083,11 +1077,6 @@ function ensureServerManaged(profileId: string, onStatus?: StatusCallback): Prom
 	});
 	startupPromise = promise;
 	return promise;
-}
-
-async function isServerRunning(): Promise<boolean> {
-	const state = await readState();
-	return !!state && !state.stopping && (await isServerStateForLiveManaged(state));
 }
 
 async function stopServerManually(): Promise<boolean> {
@@ -1132,7 +1121,12 @@ async function statusText(): Promise<string> {
 	return lines.join("\n");
 }
 
-const ANSI_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|_[^\x07]*(?:\x07|\x1b\\))/g;
+const ESC = String.fromCharCode(0x1b);
+const BEL = String.fromCharCode(0x07);
+const ANSI_RE = new RegExp(
+	`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|\\][^${BEL}]*(?:${BEL}|${ESC}\\\\)|_[^${BEL}]*(?:${BEL}|${ESC}\\\\))`,
+	"g",
+);
 function stripAnsi(value: string): string {
 	return value.replace(ANSI_RE, "");
 }
@@ -1184,20 +1178,14 @@ async function selectContextSize(pi: ExtensionAPI, ctx: ExtensionCommandContext)
 	const choices = [
 		defaultLabel,
 		...CONTEXT_PRESETS.map((preset) =>
-			contextPresetLabel(
-				preset.label,
-				preset.tokens,
-				contextPreferenceActive && preset.tokens === serverContextTokens,
-			),
+			contextPresetLabel(preset.label, preset.tokens, contextPreferenceActive && preset.tokens === serverContextTokens),
 		),
 	];
 	const selected = await ctx.ui.select("Global ds4 context size", choices);
 	if (!selected) return;
 
 	const useDefault = selected === defaultLabel;
-	const selectedPreset = CONTEXT_PRESETS.find((preset) =>
-		selected.startsWith(`${preset.label} — `),
-	);
+	const selectedPreset = CONTEXT_PRESETS.find((preset) => selected.startsWith(`${preset.label} — `));
 	const nextContextTokens = useDefault ? SETTINGS.contextTokens : selectedPreset?.tokens;
 	if (!nextContextTokens) return;
 	if (nextContextTokens === serverContextTokens && useDefault === !contextPreferenceActive) {
@@ -1259,9 +1247,7 @@ function registerDs4Command(pi: ExtensionAPI): void {
 		handler: async (args, ctx) => {
 			if (!ctx.hasUI) return;
 			const arg = (args ?? "").trim().toLowerCase();
-			const action =
-				arg ||
-				(await ctx.ui.select("ds4", ["status", "start", "stop", "context", "log", "reload"]));
+			const action = arg || (await ctx.ui.select("ds4", ["status", "start", "stop", "context", "log", "reload"]));
 			if (!action) return;
 
 			if (action === "status") {
@@ -1283,10 +1269,7 @@ function registerDs4Command(pi: ExtensionAPI): void {
 			if (action === "reload") {
 				availableProfiles = await discoverAvailableProfiles();
 				registerDs4Provider(pi);
-				ctx.ui.notify(
-					`Reloaded ds4 profiles: ${[...availableProfiles.keys()].join(", ") || "(none)"}`,
-					"info",
-				);
+				ctx.ui.notify(`Reloaded ds4 profiles: ${[...availableProfiles.keys()].join(", ") || "(none)"}`, "info");
 				return;
 			}
 			if (action === "stop") {
@@ -1308,10 +1291,7 @@ function registerDs4Command(pi: ExtensionAPI): void {
 					return;
 				}
 				const activeId = ctx.model?.provider === PROVIDER_ID ? ctx.model.id : undefined;
-				let profileId =
-					activeId && availableProfiles.has(activeId)
-						? activeId
-						: undefined;
+				let profileId = activeId && availableProfiles.has(activeId) ? activeId : undefined;
 				if (!profileId) {
 					const labels = available.map((p) => `${p.id} — ${p.name}`);
 					const selected = await ctx.ui.select("Start ds4-server with profile", labels);
@@ -1441,7 +1421,6 @@ export default async function (pi: ExtensionAPI) {
 	runtimeDisposed = false;
 	shuttingDown = false;
 	leaseStartedAt = Date.now();
-	leaseActive = false;
 	watchdogStarted = false;
 	startupPromise = undefined;
 	startupProfileId = undefined;
