@@ -1,0 +1,33 @@
+{
+	"name": "zztkm-microsandbox",
+	"version": "0.1.0",
+	"description": "Route Pi bash and ! commands through microsandbox with host cwd bind-mounted at /workspace.",
+	"keywords": [
+		"microsandbox",
+		"pi-extension",
+		"pi-package",
+		"sandbox"
+	],
+	"license": "MIT",
+	"files": [
+		"index.ts",
+		"package.json"
+	],
+	"type": "module",
+	"dependencies": {
+		"microsandbox": "^0.6.8"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-coding-agent": {
+			"optional": true
+		}
+	},
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	}
+}

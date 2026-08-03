@@ -32,10 +32,17 @@ for script in "${PWD}/bin"/*; do
   fi
 done
 
-# Pi ds4 provider package
+# Pi extensions
 if ! command -v pi >/dev/null 2>&1; then
   echo "error: pi command not found" >&2
   exit 1
 fi
 
 pi install "${PWD}/pi/extensions/ds4-provider"
+
+# Pi microsandbox bash routing (needs npm deps for native SDK)
+(
+  cd "${PWD}/pi/extensions/microsandbox"
+  npm install
+)
+pi install "${PWD}/pi/extensions/microsandbox"
