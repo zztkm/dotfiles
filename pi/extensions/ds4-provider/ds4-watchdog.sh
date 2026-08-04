@@ -12,14 +12,62 @@ fi
 client_dir=${DS4_CLIENT_DIR:-$ds4_dir/clients}
 state_file=${DS4_STATE_FILE:-$ds4_dir/server.json}
 log_file=${DS4_LOG_FILE:-$ds4_dir/log}
+log_max_bytes=${DS4_LOG_MAX_BYTES:-52428800}
+log_rotate_count=${DS4_LOG_ROTATE_COUNT:-3}
+log_rotate_lock="${log_file}.rotate.lock"
 base_url=${DS4_BASE_URL:-}
 port=${DS4_PORT:-}
 lease_ttl_s=${DS4_LEASE_TTL_S:-45}
 poll_s=${DS4_WATCHDOG_POLL_S:-2}
 shutdown_grace_s=${DS4_SHUTDOWN_GRACE_S:-60}
 
+file_size() {
+  stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null || echo 0
+}
+
+rotate_log() {
+  [ -f "$log_file" ] || return 0
+  size=$(file_size "$log_file")
+  [ "$size" -ge "$log_max_bytes" ] 2>/dev/null || return 0
+
+  if ! mkdir "$log_rotate_lock" 2>/dev/null; then
+    lock_pid=$(sed -n '1p' "$log_rotate_lock/pid" 2>/dev/null || true)
+    if [ -n "$lock_pid" ] && ! pid_alive "$lock_pid"; then
+      rm -f "$log_rotate_lock/pid" 2>/dev/null || true
+      rmdir "$log_rotate_lock" 2>/dev/null || return 0
+      mkdir "$log_rotate_lock" 2>/dev/null || return 0
+    else
+      return 0
+    fi
+  fi
+  printf '%s\n' "$$" > "$log_rotate_lock/pid"
+
+  size=$(file_size "$log_file")
+  if [ "$size" -ge "$log_max_bytes" ] 2>/dev/null; then
+    rm -f "$log_file.$log_rotate_count"
+    generation=$log_rotate_count
+    while [ "$generation" -gt 1 ]; do
+      previous=$((generation - 1))
+      [ ! -e "$log_file.$previous" ] || mv -f "$log_file.$previous" "$log_file.$generation"
+      generation=$previous
+    done
+
+    archive_tmp="$log_file.1.tmp.$$"
+    if cp -p "$log_file" "$archive_tmp" 2>/dev/null; then
+      mv -f "$archive_tmp" "$log_file.1"
+      : > "$log_file"
+    else
+      rm -f "$archive_tmp"
+    fi
+  fi
+
+  rm -f "$log_rotate_lock/pid" 2>/dev/null || true
+  rmdir "$log_rotate_lock" 2>/dev/null || true
+}
+
 log() {
   mkdir -p "$ds4_dir" 2>/dev/null || true
+  rotate_log
   printf '[%s] ds4-watchdog: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >> "$log_file" 2>/dev/null || true
 }
 
@@ -245,6 +293,7 @@ stop_server() {
 log "started for $ds4_dir"
 waiting_for_clients=0
 while :; do
+  rotate_log
   if [ "$(active_lease_count)" -eq 0 ]; then
     if server_has_clients; then
       if [ "$waiting_for_clients" -eq 0 ]; then

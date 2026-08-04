@@ -59,6 +59,8 @@ type LoadedSettings = {
 	protocol: ProviderProtocol;
 	ds4Root: string;
 	dataDir: string;
+	logMaxMb: number;
+	logRotateCount: number;
 	host: string;
 	port: number;
 	serverBinary: string;
@@ -322,6 +324,14 @@ function loadSettings(): LoadedSettings {
 
 	const ds4Root = expandPath(configString("DS4_ROOT", "~/dev/github.com/antirez/ds4")!);
 	const dataDir = expandPath(configString("DS4_DIR", configString("DS4_DATA_DIR", "~/.ds4")!)!);
+	const logMaxMb = configNumber("DS4_LOG_MAX_MB", 50);
+	if (!Number.isInteger(logMaxMb) || logMaxMb <= 0) {
+		throw new Error("logMaxMb / DS4_LOG_MAX_MB must be a positive integer");
+	}
+	const logRotateCount = configNumber("DS4_LOG_ROTATE_COUNT", 3);
+	if (!Number.isInteger(logRotateCount) || logRotateCount <= 0) {
+		throw new Error("logRotateCount / DS4_LOG_ROTATE_COUNT must be a positive integer");
+	}
 	const host = configString("DS4_HOST", "127.0.0.1")!;
 	const port = configNumber("DS4_PORT", 8000);
 	if (!Number.isInteger(port) || port <= 0 || port >= 65536) throw new Error("port must be 1..65535");
@@ -363,6 +373,8 @@ function loadSettings(): LoadedSettings {
 		protocol,
 		ds4Root,
 		dataDir,
+		logMaxMb,
+		logRotateCount,
 		host,
 		port,
 		serverBinary,
@@ -875,6 +887,8 @@ async function ensureWatchdog(): Promise<void> {
 				DS4_CLIENT_DIR: CLIENT_DIR,
 				DS4_STATE_FILE: STATE_FILE,
 				DS4_LOG_FILE: LOG_FILE,
+				DS4_LOG_MAX_BYTES: String(SETTINGS.logMaxMb * 1024 * 1024),
+				DS4_LOG_ROTATE_COUNT: String(SETTINGS.logRotateCount),
 				DS4_BASE_URL: ENDPOINT.apiBaseUrl,
 				DS4_PORT: String(ENDPOINT.port),
 				DS4_LEASE_TTL_S: String(Math.ceil(LEASE_TTL_MS / 1000)),
@@ -1162,6 +1176,7 @@ async function statusText(): Promise<string> {
 		`maxTokens: ${SERVER_MAX_TOKENS}`,
 		`protocol: ${PROVIDER_API}`,
 		`endpoint: ${ENDPOINT.apiBaseUrl}`,
+		`log: ${LOG_FILE} (${SETTINGS.logMaxMb} MB, ${SETTINGS.logRotateCount} generations)`,
 		`available profiles: ${[...availableProfiles.keys()].join(", ") || "(none)"}`,
 	];
 	if (running && state) {
@@ -1268,8 +1283,7 @@ async function selectContextSize(pi: ExtensionAPI, ctx: ExtensionCommandContext)
 	await withLock(async () => {
 		await assertNoOtherActiveLeases("change the global ds4 context size");
 		const lockedState = await readState();
-		const lockedRunning =
-			lockedState && !lockedState.stopping && (await isServerStateForLiveManaged(lockedState));
+		const lockedRunning = lockedState && !lockedState.stopping && (await isServerStateForLiveManaged(lockedState));
 
 		await saveContextPreference(useDefault ? undefined : nextContextTokens);
 		if (lockedRunning && lockedState) {
