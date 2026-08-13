@@ -19,6 +19,9 @@ PROMPT='$(zprompt)'
 # export PIP_INDEX_URL=https://pypi.flatt.tech/simple/
 # export UV_INDEX_URL=https://pypi.flatt.tech/simple/
 
+# 個人のプロジェクト管理
+alias proj='cd ~/proj && nvim'
+
 # fzf (ripgrep と bat が必要)
 # export FZF_DEFAULT_COMMAND='rg --files'
 export FZF_DEFAULT_COMMAND='rg --files --hidden --follow --glob "!.git/*"'
