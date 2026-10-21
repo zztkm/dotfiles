@@ -16,5 +16,15 @@ this is zztkm's dotfiles.
   - カテゴリ: システム (または検索で「アクティビティ」)
     - アクティビティ画面を表示する: Ctrl + ↑
 
+### 日本語入力 (fcitx5 + Mozc)
+
+macOS 風に「変換 → あいう / 無変換 → ABC」を切り替える構成。
+
+- 変換: あいう
+- 無変換: ABC
+- Ctrl+Space / 半角/全角: トグル
+
+詳細: [docs/ubuntu-japanese-ime.md](docs/ubuntu-japanese-ime.md)
+
 キーボード環境: HHKB (JIS)
 
