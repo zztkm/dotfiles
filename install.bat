@@ -1,6 +1,10 @@
 @echo off
 
 setlocal
+
+call "%~dp0rex\install.bat"
+if errorlevel 1 exit /b 1
+
 for /f "usebackq delims=" %%A in (`cd`) do set PWD=%%A
 echo %PWD%
 

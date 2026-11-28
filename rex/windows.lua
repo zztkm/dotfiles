@@ -1,0 +1,3 @@
+-- Rex settings for Windows servers, loaded after the shared keybindings.
+-- Merge Windows-specific Lua settings here; keep shared bindings in keys.lua.
+-- PowerShell profiles and Rex server startup flags are managed separately.
