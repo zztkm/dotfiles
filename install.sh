@@ -7,6 +7,8 @@ PWD=`pwd`
 ln -sf "${PWD}/zsh/.zshrc" "$HOME/.zshrc"
 ln -snf "${PWD}/nvim-config" "$HOME/.config/nvim"
 ln -snf "${PWD}/ghostty" "$HOME/.config/ghostty"
+# Rex config (can also be installed separately)
+sh "${PWD}/rex/install.sh"
 ln -snf "${PWD}/zellij" "$HOME/.config/zellij"
 ln -snf "${PWD}/copilot-tools" "$HOME/.config/copilot-tools"
 # opencode config
