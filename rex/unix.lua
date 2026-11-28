@@ -1,0 +1,2 @@
+-- Rex settings shared by macOS and Linux servers.
+-- Keep shell startup settings in the shell's own profile.

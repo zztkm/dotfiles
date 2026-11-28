@@ -1,0 +1,45 @@
+{
+	"name": "zztkm-ds4-provider",
+	"version": "0.1.0",
+	"description": "Personal Pi provider extension for local ds4-server with profile-based models.",
+	"keywords": [
+		"deepseek",
+		"ds4",
+		"pi-extension",
+		"pi-package"
+	],
+	"license": "MIT",
+	"files": [
+		"index.ts",
+		"ds4-watchdog.sh",
+		"package.json"
+	],
+	"type": "module",
+	"scripts": {
+		"lint": "oxlint .",
+		"lint:fix": "oxlint --fix .",
+		"fmt": "oxfmt .",
+		"fmt:check": "oxfmt --check ."
+	},
+	"devDependencies": {
+		"oxfmt": "^0.61.0",
+		"oxlint": "^1.76.0"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-ai": {
+			"optional": true
+		},
+		"@earendil-works/pi-coding-agent": {
+			"optional": true
+		}
+	},
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	}
+}

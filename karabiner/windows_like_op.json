@@ -1,0 +1,344 @@
+{
+  "title": "Windows-like: LeftCtrl as Cmd in selected apps (Tab/Arrow/Q exceptions preserved)",
+  "rules": [
+    {
+      "description": "Apps: Left Control acts like Command (set variable so we can exclude some combos)",
+      "manipulators": [
+        {
+          "type": "basic",
+          "from": { "key_code": "left_control", "modifiers": { "optional": ["any"] } },
+          "to": [
+            { "set_variable": { "name": "lc_cmd", "value": 1 } },
+            { "key_code": "right_command" }
+          ],
+          "to_after_key_up": [{ "set_variable": { "name": "lc_cmd", "value": 0 } }],
+          "conditions": [
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+
+    {
+      "description": "Apps: When LeftCtrl-made Cmd is held, keep Ctrl+Tab (avoid Cmd+Tab app switch)",
+      "manipulators": [
+        {
+          "type": "basic",
+          "from": { "key_code": "tab", "modifiers": { "mandatory": ["right_command"] } },
+          "to": [{ "key_code": "tab", "modifiers": ["control"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "basic",
+          "from": { "key_code": "tab", "modifiers": { "mandatory": ["right_command", "shift"] } },
+          "to": [{ "key_code": "tab", "modifiers": ["control", "shift"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+
+    {
+      "description": "Apps: Exclude Ctrl+Arrow (Desktop move) when using LeftCtrl-made Cmd (preserve real Cmd+Arrow)",
+      "manipulators": [
+        {
+          "type": "basic",
+          "from": { "key_code": "left_arrow", "modifiers": { "mandatory": ["right_command"] } },
+          "to": [{ "key_code": "left_arrow", "modifiers": ["control"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "basic",
+          "from": { "key_code": "right_arrow", "modifiers": { "mandatory": ["right_command"] } },
+          "to": [{ "key_code": "right_arrow", "modifiers": ["control"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "basic",
+          "from": { "key_code": "up_arrow", "modifiers": { "mandatory": ["right_command"] } },
+          "to": [{ "key_code": "up_arrow", "modifiers": ["control"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "basic",
+          "from": { "key_code": "down_arrow", "modifiers": { "mandatory": ["right_command"] } },
+          "to": [{ "key_code": "down_arrow", "modifiers": ["control"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+
+        {
+          "type": "basic",
+          "from": { "key_code": "left_arrow", "modifiers": { "mandatory": ["right_command", "shift"] } },
+          "to": [{ "key_code": "left_arrow", "modifiers": ["control", "shift"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "basic",
+          "from": { "key_code": "right_arrow", "modifiers": { "mandatory": ["right_command", "shift"] } },
+          "to": [{ "key_code": "right_arrow", "modifiers": ["control", "shift"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "basic",
+          "from": { "key_code": "up_arrow", "modifiers": { "mandatory": ["right_command", "shift"] } },
+          "to": [{ "key_code": "up_arrow", "modifiers": ["control", "shift"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "basic",
+          "from": { "key_code": "down_arrow", "modifiers": { "mandatory": ["right_command", "shift"] } },
+          "to": [{ "key_code": "down_arrow", "modifiers": ["control", "shift"] }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+
+    {
+      "description": "Apps (optional): Disable accidental Ctrl+Q (only for LeftCtrl-made Cmd)",
+      "manipulators": [
+        {
+          "type": "basic",
+          "from": { "key_code": "q", "modifiers": { "mandatory": ["right_command"] } },
+          "to": [{ "key_code": "vk_none" }],
+          "conditions": [
+            { "type": "variable_if", "name": "lc_cmd", "value": 1 },
+            {
+              "type": "frontmost_application_if",
+              "bundle_identifiers": [
+                "^com\\.tinyspeck\\.slackmacgap$",
+                "^com\\.tinyspeck\\.slackmacgap\\.beta$",
+                "^com\\.hnc\\.Discord$",
+                "^com\\.hnc\\.DiscordCanary$",
+                "^com\\.hnc\\.DiscordPTB$",
+                "^com\\.openai\\.codex$",
+                "^com\\.anthropic\\.claudefordesktop$",
+                "^com\\.apple\\.Safari$",
+                "^com\\.google\\.Chrome$",
+                "^org\\.mozilla\\.firefox$",
+                "^com\\.brave\\.Browser$",
+                "^com\\.microsoft\\.edgemac$",
+                "^company\\.thebrowser\\.Browser$"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
