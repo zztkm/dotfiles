@@ -20,12 +20,14 @@ local function file_preview_cmd()
 end
 
 --- grep 結果（file:line:col:text）用プレビュー。該当行付近を表示する
----@return string
+---@return string?
 local function grep_preview_cmd()
   if vim.fn.executable('bat') == 1 then
     return 'bat --color=always --style=numbers --highlight-line {2} {1}'
   end
-  return 'sed -n "{2},+20p" {1}'
+  if vim.fn.executable('sed') == 1 then
+    return 'sed -n {2},+20p {1}'
+  end
 end
 
 --- フローティングターミナルで fzf を起動し、選択行を on_select に渡す
@@ -135,16 +137,19 @@ local function live_grep()
   end
 
   -- 入力のたびに rg を再実行（初期は空。打ち始めると候補が出る）
-  local rg = [[rg --column --line-number --no-heading --color=always --smart-case -- {q} || true]]
+  local rg = [[rg --column --line-number --no-heading --color=always --smart-case -- {q} || exit 0]]
   local fzf_cmd = string.format(
-    [[fzf --ansi --disabled --height=100%% --layout=reverse --border ]]
-      .. [[--delimiter : --prompt 'rg> ' ]]
-      .. [[--bind %s ]]
-      .. [[--preview %s ]]
-      .. [[--preview-window 'right:50%%:+{2}-/2']],
-    vim.fn.shellescape('change:reload:' .. rg),
-    vim.fn.shellescape(grep_preview_cmd())
+    [[fzf --ansi --disabled --height=100%% --layout=reverse --border --delimiter : --prompt %s --bind %s]],
+    vim.fn.shellescape('rg> '),
+    vim.fn.shellescape('change:reload:' .. rg)
   )
+
+  local preview = grep_preview_cmd()
+  if preview then
+    fzf_cmd = fzf_cmd .. ' --preview ' .. vim.fn.shellescape(preview) .. ' --preview-window=right:50%:+{2}-/2'
+  else
+    fzf_cmd = fzf_cmd .. ' --no-preview'
+  end
 
   open_fzf({
     title = ' fzf: grep ',
