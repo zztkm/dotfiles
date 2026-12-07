@@ -2,6 +2,7 @@
 
 vim.lsp.enable('lua_ls')
 vim.diagnostic.config({ virtual_text = true })
+require('lsp_symbols')
 
 vim.api.nvim_create_autocmd("LspAttach", {
   callback = function(ev)

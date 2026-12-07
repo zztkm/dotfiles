@@ -17,7 +17,7 @@
 -- See the License for the specific language governing permissions and
 -- limitations under the License.
 --
--- Modifications: on_init で Neovim runtime library を追加、settings.Lua の型安全な merge。
+-- Modifications: .git を優先し、on_init で Neovim runtime library を追加（settings.Lua を型安全に merge）。
 
 local root_markers1 = {
   '.emmyrc.json',
@@ -36,8 +36,13 @@ local root_markers2 = {
 return {
   cmd = { 'lua-language-server' },
   filetypes = { 'lua' },
-  root_markers = vim.fn.has('nvim-0.11.3') == 1 and { root_markers1, root_markers2, { '.git' } }
-    or vim.list_extend(vim.list_extend(root_markers1, root_markers2), { '.git' }),
+  -- 他の LuaLS 設定から root_markers が読み込まれても、Git ルートを優先する。
+  root_dir = function(bufnr, on_dir)
+    local root = vim.fs.root(bufnr, '.git')
+      or vim.fs.root(bufnr, root_markers1)
+      or vim.fs.root(bufnr, root_markers2)
+    on_dir(root)
+  end,
   on_init = function(client)
     -- Prefer project .luarc.json(c) when present (except for the nvim config itself).
     if client.workspace_folders then

@@ -1,4 +1,4 @@
--- 自前 fzf ファインダ（ファイル検索 / ライブ grep）
+-- 自前 fzf ファインダ（ファイル検索 / ライブ grep / シンボル検索）
 
 --- Git 管理下なら git ls-files、それ以外は find でファイル一覧コマンドを返す
 ---@return string
@@ -31,7 +31,7 @@ local function grep_preview_cmd()
 end
 
 --- フローティングターミナルで fzf を起動し、選択行を on_select に渡す
----@param opts { title: string, fzf_cmd: string, on_select: fun(line: string) }
+---@param opts { title: string, fzf_cmd: string, lines?: string[], on_select: fun(line: string) }
 local function open_fzf(opts)
   if vim.fn.executable('fzf') ~= 1 then
     vim.notify('fzf が見つかりません（PATH を確認してください）', vim.log.levels.ERROR)
@@ -65,6 +65,12 @@ local function open_fzf(opts)
 
   local outfile = vim.fn.tempname()
   local cmd = opts.fzf_cmd .. ' > ' .. vim.fn.shellescape(outfile)
+  local infile
+  if opts.lines then
+    infile = vim.fn.tempname()
+    vim.fn.writefile(opts.lines, infile)
+    cmd = cmd .. ' < ' .. vim.fn.shellescape(infile)
+  end
 
   local closed = false
   local function cleanup()
@@ -80,11 +86,14 @@ local function open_fzf(opts)
     end
   end
 
-  vim.fn.jobstart({ vim.o.shell, vim.o.shellcmdflag, cmd }, {
+  local job = vim.fn.jobstart(cmd, {
     term = true,
     on_exit = function(_, code)
       vim.schedule(function()
         cleanup()
+        if infile then
+          vim.fn.delete(infile)
+        end
 
         if code ~= 0 then
           pcall(vim.fn.delete, outfile)
@@ -105,11 +114,21 @@ local function open_fzf(opts)
 
         if vim.api.nvim_win_is_valid(target_win) then
           vim.api.nvim_set_current_win(target_win)
+          opts.on_select(line)
         end
-        opts.on_select(line)
       end)
     end,
   })
+
+  if job <= 0 then
+    cleanup()
+    if infile then
+      vim.fn.delete(infile)
+    end
+    vim.fn.delete(outfile)
+    vim.notify('fzf を起動できませんでした', vim.log.levels.ERROR)
+    return
+  end
 
   vim.cmd.startinsert()
 end
@@ -172,6 +191,52 @@ local function live_grep()
     end,
   })
 end
+
+--- Ctags でリポジトリ（Git 管理外なら cwd）の定義を集め、fzf で絞り込む。
+local function find_symbols()
+  if vim.fn.executable('fzf') ~= 1 then
+    vim.notify('fzf が見つかりません（PATH を確認してください）', vim.log.levels.ERROR)
+    return
+  end
+
+  local origin_win = vim.api.nvim_get_current_win()
+  local origin_buf = vim.api.nvim_get_current_buf()
+  require('project_symbols').collect(function(root, symbols)
+    if vim.api.nvim_get_current_win() ~= origin_win or vim.api.nvim_get_current_buf() ~= origin_buf then
+      return
+    end
+    if #symbols == 0 then
+      vim.notify('シンボルが見つかりません', vim.log.levels.INFO)
+      return
+    end
+
+    local lines = {}
+    for i, tag in ipairs(symbols) do
+      local display = string.format('%s  [%s]  %s:%d', tag.name, tag.kind or '?', tag.path, tag.line)
+      lines[i] = i .. '\t' .. vim.fn.strtrans(display)
+    end
+    open_fzf({
+      title = ' fzf: project symbols ',
+      fzf_cmd = 'fzf --height=100% --layout=reverse --border --with-nth=2.. --delimiter ' .. vim.fn.shellescape([[\t]]),
+      lines = lines,
+      on_select = function(line)
+        local tag = symbols[tonumber(line:match('^%d+')) or 0]
+        if tag then
+          local path = vim.fs.normalize(vim.fs.joinpath(root, tag.path))
+          vim.cmd("normal! m'")
+          vim.cmd.edit({ args = { path }, magic = { file = false } })
+          vim.api.nvim_win_set_cursor(0, { math.min(tag.line, vim.api.nvim_buf_line_count(0)), 0 })
+          vim.cmd('normal! zvzz')
+        end
+      end,
+    })
+  end)
+end
+
+vim.keymap.set('n', '<leader>fs', find_symbols, {
+  silent = true,
+  desc = 'fzf + Universal Ctags でプロジェクトのシンボル検索',
+})
 
 vim.keymap.set('n', '<leader>ff', find_files, {
   silent = true,
