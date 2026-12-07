@@ -2,6 +2,10 @@
 
 this is zztkm's dotfiles.
 
+## Windows 版 Rex の設定
+
+`install.bat` はサーバー用の Lua 設定を `%APPDATA%\rex` にリンクします。Windows クライアントの `%LOCALAPPDATA%\Superlogical\Rex\config.ini` はこのリポジトリで管理せず、インストーラーも変更しません。
+
 ## Ubuntu での設定
 
 ### 仮想デスクトップ操作
