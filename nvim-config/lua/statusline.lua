@@ -15,17 +15,24 @@ local mode_map = {
 
 --- ステータスライン用のハイライトグループを定義する
 local function define_highlights()
+  -- Neovim が端末背景を検出できる場合は 'background' に反映される。
+  local light = vim.o.background == 'light'
+  local file = { fg = light and '#313244' or '#cdd6f4', ctermfg = light and 236 or 189 }
+  local branch = { fg = light and '#45475a' or '#bac2de', ctermfg = light and 239 or 250 }
+  local muted = { fg = light and '#585b70' or '#a6adc8', ctermfg = light and 241 or 247 }
+
+  -- StatusLine / StatusLineNC の背景色はカラースキームに任せる。
   local defs = {
-    StatusLineModeNormal = { fg = '#1e1e2e', bg = '#89b4fa', bold = true },
-    StatusLineModeInsert = { fg = '#1e1e2e', bg = '#a6e3a1', bold = true },
-    StatusLineModeVisual = { fg = '#1e1e2e', bg = '#cba6f7', bold = true },
-    StatusLineModeCommand = { fg = '#1e1e2e', bg = '#fab387', bold = true },
-    StatusLineModeReplace = { fg = '#1e1e2e', bg = '#f38ba8', bold = true },
-    StatusLineModeTerminal = { fg = '#1e1e2e', bg = '#94e2d5', bold = true },
-    StatusLineSep = { fg = '#6c7086', bg = 'NONE' },
-    StatusLineBranch = { fg = '#a6adc8', bg = 'NONE' },
-    StatusLineFile = { fg = '#cdd6f4', bg = 'NONE' },
-    StatusLineInfo = { fg = '#6c7086', bg = 'NONE' },
+    StatusLineModeNormal = { fg = '#1e1e2e', bg = '#89b4fa', ctermfg = 234, ctermbg = 111, bold = true },
+    StatusLineModeInsert = { fg = '#1e1e2e', bg = '#a6e3a1', ctermfg = 234, ctermbg = 151, bold = true },
+    StatusLineModeVisual = { fg = '#1e1e2e', bg = '#cba6f7', ctermfg = 234, ctermbg = 183, bold = true },
+    StatusLineModeCommand = { fg = '#1e1e2e', bg = '#fab387', ctermfg = 234, ctermbg = 216, bold = true },
+    StatusLineModeReplace = { fg = '#1e1e2e', bg = '#f38ba8', ctermfg = 234, ctermbg = 211, bold = true },
+    StatusLineModeTerminal = { fg = '#1e1e2e', bg = '#94e2d5', ctermfg = 234, ctermbg = 116, bold = true },
+    StatusLineSep = muted,
+    StatusLineBranch = branch,
+    StatusLineFile = file,
+    StatusLineInfo = muted,
   }
   for name, opts in pairs(defs) do
     vim.api.nvim_set_hl(0, name, opts)
