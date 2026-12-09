@@ -4,3 +4,6 @@
 
 -- Let the foreground program handle Ctrl+D instead of splitting right.
 rex.unbind("ctrl+d", "pane.split.right")
+
+-- Let winzsh handle Ctrl+] for the ghq repository picker.
+rex.unbind("ctrl+]", "pane.focus_next")
