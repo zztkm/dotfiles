@@ -82,7 +82,11 @@ rex.action{
     if not path then return end
     -- Never send cd to a running app or a job started while picking.
     if not pid or shell_at_prompt(check_exec) ~= pid then
-      rex.session.new_window{
+      rex.session.new_split{
+        anchor_id = ctx.block_id,
+        direction = "horizontal",
+        side = "after",
+        focus = true,
         layout = rex.layout.block{
           flavor = "com.superlogical.terminal.shell", options = { cwd = path },
         },
