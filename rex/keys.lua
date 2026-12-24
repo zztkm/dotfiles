@@ -35,3 +35,7 @@ rex.bind("ctrl+b>s", "session.switch")
 
 -- Send a literal Ctrl+B to the foreground program.
 rex.bind("ctrl+b>ctrl+b", "pane.send_key", { key = "ctrl+b" })
+
+-- Search ghq repositories in the Rex command palette.
+require("ghq")
+rex.bind("ctrl+]", "ghq_open")
