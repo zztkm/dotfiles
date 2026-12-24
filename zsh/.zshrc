@@ -66,11 +66,6 @@ alias copilot-haiku='copilot-with-tools.zsh haiku investigation'
 alias copilot-sonnet='copilot-with-tools.zsh sonnet investigation'
 alias copilot-haiku-dev='copilot-with-tools.zsh haiku development'
 
-## codex
-alias codex-fullauto="codex --full-auto"
-alias codex-fullauto-network="codex --full-auto -c sandbox_workspace_write.network_access=true"
-alias codex-yolo="codex --dangerously-bypass-approvals-and-sandbox"
-
 # この設定がないと gpg 鍵で commit の署名ができない (なんで？
 export GPG_TTY=$(tty)
 
@@ -79,6 +74,8 @@ function tkill() {
     tmux-kill.zsh
 }
 # Tmux Session Manager for Zsh
+# NOTE: tmux の -t は前方一致する。repo と repo_feature のような
+# worktree セッションに誤って移動しないよう "=" で完全一致させる
 function tmux-session() {
   local session_name dir change
 
@@ -86,7 +83,7 @@ function tmux-session() {
   if [[ -n "$1" ]]; then
     session_name="$1"
     # セッションがなければ作成 (カレントディレクトリで)
-    if ! tmux has-session -t "$session_name" 2>/dev/null; then
+    if ! tmux has-session -t "=$session_name" 2>/dev/null; then
       tmux new-session -d -s "$session_name"
     fi
 
@@ -105,7 +102,7 @@ function tmux-session() {
     session_name=${session_name//./_}
 
     # セッションがなければ作成 (選択したディレクトリで)
-    if ! tmux has-session -t "$session_name" 2>/dev/null; then
+    if ! tmux has-session -t "=$session_name" 2>/dev/null; then
       tmux new-session -d -c "$dir" -s "$session_name"
     fi
   fi
@@ -117,7 +114,7 @@ function tmux-session() {
     change="attach-session"
   fi
 
-  tmux $change -t "$session_name"
+  tmux $change -t "=$session_name"
 }
 
 function zle-tmux-session() {

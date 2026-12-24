@@ -37,6 +37,7 @@ type ProfileConfig = {
 	name: string;
 	modelPath: string;
 	mtpPath?: string;
+	visionPath?: string;
 	dspark?: boolean;
 	ssdStreaming?: boolean;
 	ssdStreamingCacheExperts?: string;
@@ -48,6 +49,7 @@ type ProfileConfig = {
 type ResolvedProfile = ProfileConfig & {
 	modelPath: string;
 	mtpPath?: string;
+	visionPath?: string;
 	dspark: boolean;
 	ssdStreaming: boolean;
 	kvDir: string;
@@ -97,6 +99,7 @@ type ServerState = {
 	profileFingerprint: string;
 	modelPath: string;
 	mtpPath?: string | null;
+	visionPath?: string | null;
 	kvDir: string;
 	dspark: boolean;
 	ssdStreaming: boolean;
@@ -252,6 +255,7 @@ function parseProfiles(raw: unknown): ProfileConfig[] {
 			throw new Error(`profiles[${index}].modelPath must be a non-empty string`);
 		}
 		const mtpPath = profile.mtpPath ?? profile.mtp_path;
+		const visionPath = profile.visionPath ?? profile.vision_path ?? profile.vision;
 		const prefillChunk = profile.prefillChunk ?? profile.prefill_chunk;
 		const extraArgs = profile.extraArgs ?? profile.extra_args;
 		const cacheExperts = profile.ssdStreamingCacheExperts ?? profile.ssd_streaming_cache_experts;
@@ -261,6 +265,7 @@ function parseProfiles(raw: unknown): ProfileConfig[] {
 			name: name.trim(),
 			modelPath: String(modelPath),
 			mtpPath: typeof mtpPath === "string" && mtpPath.trim() ? mtpPath : undefined,
+			visionPath: typeof visionPath === "string" && visionPath.trim() ? visionPath : undefined,
 			dspark: Boolean(profile.dspark),
 			ssdStreaming: Boolean(profile.ssdStreaming ?? profile.ssd_streaming),
 			ssdStreamingCacheExperts: typeof cacheExperts === "string" && cacheExperts.trim() ? cacheExperts : undefined,
@@ -289,25 +294,16 @@ function defaultProfiles(): ProfileConfig[] {
 				"~/dev/github.com/antirez/ds4/gguf/DeepSeek-V4-Flash-MXFP4Experts-F16HC-F16Compressor-F16Indexer-Q8Attn-Q8Shared-Q8Out-chat-v2-mxfp4-0731.gguf",
 		},
 		{
-			id: "flash-q128-ablit",
-			name: "DeepSeek V4 Flash · Quality128 Abliterated",
-			modelPath: "~/dev/github.com/antirez/ds4/gguf/DeepSeek-V4-Flash-0731-Abliterated-DS4-Quality128.gguf",
-			prefillChunk: 2048,
-		},
-		{
-			id: "flash-q128-ablit-dspark",
-			name: "DeepSeek V4 Flash · Quality128 Abliterated + DSpark",
-			modelPath: "~/dev/github.com/antirez/ds4/gguf/DeepSeek-V4-Flash-0731-Abliterated-DS4-Quality128.gguf",
-			mtpPath:
-				"~/dev/github.com/antirez/ds4/gguf/DeepSeek-V4-Flash-0731-Abliterated-DS4-Quality128-DSpark-support.gguf",
-			dspark: true,
-			prefillChunk: 1024,
-		},
-		{
 			id: "pro",
 			name: "DeepSeek V4 Pro · Q2 imatrix",
 			modelPath:
 				"~/dev/github.com/antirez/ds4/gguf/DeepSeek-V4-Pro-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-Instruct-imatrix.gguf",
+		},
+		{
+			id: "ds41f-q2-1017",
+			name: "DeepSeek V4.1 Flash 1017 · Q2 imatrix",
+			modelPath: "~/dev/github.com/antirez/ds4/gguf/DeepSeek-V4.1-Flash-1017-IQ2_XXS-Q2_K-imatrix.gguf",
+			ssdStreaming: true,
 		},
 	];
 }
@@ -347,6 +343,7 @@ function loadSettings(): LoadedSettings {
 	const profiles = profilesSource.map((profile) => {
 		const modelPath = expandPath(profile.modelPath);
 		const mtpPath = profile.mtpPath ? expandPath(profile.mtpPath) : undefined;
+		const visionPath = profile.visionPath ? expandPath(profile.visionPath) : undefined;
 		const dspark = Boolean(profile.dspark);
 		if (dspark && !mtpPath) {
 			throw new Error(`profile ${profile.id}: dspark=true requires mtpPath`);
@@ -355,6 +352,7 @@ function loadSettings(): LoadedSettings {
 			...profile,
 			modelPath,
 			mtpPath,
+			visionPath,
 			dspark,
 			ssdStreaming: Boolean(profile.ssdStreaming),
 			kvDir: expandPath(profile.kvDir ?? join(dataDir, `kv-${profile.id}`)),
@@ -615,6 +613,7 @@ async function discoverAvailableProfiles(): Promise<Map<string, ResolvedProfile>
 	for (const profile of SETTINGS.profiles) {
 		if (!(await pathExists(profile.modelPath))) continue;
 		if (profile.dspark && profile.mtpPath && !(await pathExists(profile.mtpPath))) continue;
+		if (profile.visionPath && !(await pathExists(profile.visionPath))) continue;
 		available.set(profile.id, profile);
 	}
 	return available;
@@ -624,6 +623,10 @@ function profileForId(profileId: string): ResolvedProfile {
 	const profile = availableProfiles.get(profileId) ?? SETTINGS.profiles.find((p) => p.id === profileId);
 	if (!profile) throw new Error(`Unknown ds4 profile: ${profileId}`);
 	return profile;
+}
+
+function profileHasVision(profile: ResolvedProfile): boolean {
+	return Boolean(profile.visionPath || profile.extraArgs?.some((arg) => arg === "--vision"));
 }
 
 function serverArgsForProfile(profile: ResolvedProfile): string[] {
@@ -647,6 +650,9 @@ function serverArgsForProfile(profile: ResolvedProfile): string[] {
 			args.push("--ssd-streaming-cache-experts", profile.ssdStreamingCacheExperts);
 		}
 	}
+	if (profile.visionPath) {
+		args.push("--vision", profile.visionPath);
+	}
 	if (profile.dspark && profile.mtpPath) {
 		args.push("--mtp", profile.mtpPath, "--dspark");
 	}
@@ -658,22 +664,19 @@ function serverArgsForProfile(profile: ResolvedProfile): string[] {
 }
 
 function profileFingerprint(profile: ResolvedProfile, args: string[]): string {
-	return createHash("sha256")
-		.update(
-			JSON.stringify({
-				id: profile.id,
-				modelPath: profile.modelPath,
-				mtpPath: profile.mtpPath ?? null,
-				dspark: profile.dspark,
-				ssdStreaming: profile.ssdStreaming,
-				prefillChunk: profile.prefillChunk ?? null,
-				extraArgs: profile.extraArgs ?? [],
-				contextTokens: serverContextTokens,
-				args,
-			}),
-		)
-		.digest("hex")
-		.slice(0, 16);
+	const data: Record<string, unknown> = {
+		id: profile.id,
+		modelPath: profile.modelPath,
+		mtpPath: profile.mtpPath ?? null,
+		dspark: profile.dspark,
+		ssdStreaming: profile.ssdStreaming,
+		prefillChunk: profile.prefillChunk ?? null,
+		extraArgs: profile.extraArgs ?? [],
+		contextTokens: serverContextTokens,
+		args,
+	};
+	if (profile.visionPath) data.visionPath = profile.visionPath;
+	return createHash("sha256").update(JSON.stringify(data)).digest("hex").slice(0, 16);
 }
 
 // --- lock & server state ---
@@ -1000,6 +1003,9 @@ async function startServerLocked(profile: ResolvedProfile): Promise<void> {
 	if (profile.dspark && profile.mtpPath && !(await pathExists(profile.mtpPath))) {
 		throw new Error(`MTP model not found for profile ${profile.id}: ${profile.mtpPath}`);
 	}
+	if (profile.visionPath && !(await pathExists(profile.visionPath))) {
+		throw new Error(`Vision encoder not found for profile ${profile.id}: ${profile.visionPath}`);
+	}
 
 	const listeningPid = (await findListeningPids())[0];
 	if (listeningPid) {
@@ -1052,6 +1058,7 @@ async function startServerLocked(profile: ResolvedProfile): Promise<void> {
 		profileFingerprint: fingerprint,
 		modelPath: profile.modelPath,
 		mtpPath: profile.mtpPath ?? null,
+		visionPath: profile.visionPath ?? null,
 		kvDir: profile.kvDir,
 		dspark: profile.dspark,
 		ssdStreaming: profile.ssdStreaming,
@@ -1073,7 +1080,9 @@ async function ensureServerManagedInner(profileId: string, onStatus?: StatusCall
 	const profile = profileForId(profileId);
 	if (!availableProfiles.has(profileId)) {
 		throw new Error(
-			`ds4 profile ${profileId} is unavailable (missing model${profile.dspark ? " or MTP" : ""} GGUF); see ${SETTINGS.settingsPath}`,
+			`ds4 profile ${profileId} is unavailable (missing model${profile.dspark ? ", MTP" : ""}${
+				profile.visionPath ? ", or vision encoder" : ""
+			} GGUF); see ${SETTINGS.settingsPath}`,
 		);
 	}
 
@@ -1183,6 +1192,7 @@ async function statusText(): Promise<string> {
 		lines.push(
 			`server: running pid=${state.pid} profile=${state.profileId} fingerprint=${state.profileFingerprint}`,
 			`modelPath: ${state.modelPath}`,
+			...(state.visionPath ? [`visionPath: ${state.visionPath}`] : []),
 			`args: ${state.args.map(shellQuote).join(" ")}`,
 		);
 	} else {
@@ -1353,7 +1363,7 @@ function ds4Model(profile: ResolvedProfile): Model<ProviderProtocol> {
 			xhigh: null,
 			max: "max",
 		},
-		input: ["text"],
+		input: profileHasVision(profile) ? ["text", "image"] : ["text"],
 		contextWindow,
 		maxTokens: Math.min(SERVER_MAX_TOKENS, contextWindow),
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
