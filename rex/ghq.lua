@@ -3,9 +3,14 @@ local terminal = "com.superlogical.terminal"
 
 local function pick_repository(exec)
   local result, err = exec({ "ghq", "list", "-p" }, { timeout = 5 })
-  -- Older Mac servers may start without the Go bin directory on PATH.
-  if not result and not rex.exec.session and os.getenv("HOME") then
-    result, err = exec({ os.getenv("HOME") .. "/go/bin/ghq", "list", "-p" }, { timeout = 5 })
+  -- A non-interactive shell may omit ~/go/bin. rex.exec.session reports
+  -- command-not-found as exit 127; rex.exec returns nil. Use the pane's host.
+  if not result or result.code == 127 then
+    local process = rex.block.call(terminal, "process", {})
+    local home = process and process.home
+    if home and home:sub(1, 1) == "/" then
+      result, err = exec({ home .. "/go/bin/ghq", "list", "-p" }, { timeout = 5 })
+    end
   end
   if not result then error(err) end
   if result.timed_out then error("ghq list timed out") end
