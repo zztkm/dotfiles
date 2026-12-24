@@ -2,14 +2,15 @@
 local terminal = "com.superlogical.terminal"
 
 local function pick_repository(exec)
-  local result, err = exec({ "ghq", "list", "-p" }, { timeout = 5 })
+  local options = { timeout = 10 }
+  local result, err = exec({ "ghq", "list", "-p" }, options)
   -- A non-interactive shell may omit ~/go/bin. rex.exec.session reports
   -- command-not-found as exit 127; rex.exec returns nil. Use the pane's host.
   if not result or result.code == 127 then
     local process = rex.block.call(terminal, "process", {})
     local home = process and process.home
     if home and home:sub(1, 1) == "/" then
-      result, err = exec({ home .. "/go/bin/ghq", "list", "-p" }, { timeout = 5 })
+      result, err = exec({ home .. "/go/bin/ghq", "list", "-p" }, options)
     end
   end
   if not result then error(err) end
@@ -77,14 +78,10 @@ rex.action{
     -- Local process checks don't need a temporary terminal.
     local check_exec = ctx.server and exec or rex.exec
     local pid = shell_at_prompt(check_exec)
-    if not pid and ctx.origin == "key" then
-      -- Keep Ctrl+] available to editors and other foreground programs.
-      return rex.client.queue("pane.send_key", { key = "ctrl+]" })
-    end
     local path = pick_repository(exec)
     if not path then return end
+    -- Never send cd to a running app or a job started while picking.
     if not pid or shell_at_prompt(check_exec) ~= pid then
-      -- Palette outside a shell, or a job started while the picker was open.
       rex.session.new_window{
         layout = rex.layout.block{
           flavor = "com.superlogical.terminal.shell", options = { cwd = path },
