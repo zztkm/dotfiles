@@ -1,16 +1,20 @@
--- Search all ghq roots on the host that owns the current session.
+-- Search Git repositories in all ghq roots on the session's host.
 local terminal = "com.superlogical.terminal"
+local cache = {}
+local cache_seconds = 5 * 60
 
-local function pick_repository(exec)
+local function list_repositories(exec)
+  local args = { "ghq", "list", "-p", "--vcs", "git" }
   local options = { timeout = 10 }
-  local result, err = exec({ "ghq", "list", "-p" }, options)
+  local result, err = exec(args, options)
   -- A non-interactive shell may omit ~/go/bin. rex.exec.session reports
   -- command-not-found as exit 127; rex.exec returns nil. Use the pane's host.
   if not result or result.code == 127 then
     local process = rex.block.call(terminal, "process", {})
     local home = process and process.home
     if home and home:sub(1, 1) == "/" then
-      result, err = exec({ home .. "/go/bin/ghq", "list", "-p" }, options)
+      args[1] = home .. "/go/bin/ghq"
+      result, err = exec(args, options)
     end
   end
   if not result then error(err) end
@@ -30,17 +34,27 @@ local function pick_repository(exec)
   if #items == 0 then error("No repositories found by ghq") end
   if #items > 2000 then error("Too many repositories for Rex's 2,000-item picker") end
 
+  return { items = items, paths = paths, expires = os.time() + cache_seconds }
+end
+
+local function pick_repository(exec, host)
+  local repos = cache[host]
+  if not repos or os.time() >= repos.expires then
+    repos = list_repositories(exec)
+    cache[host] = repos
+  end
+
   local path, why, detail = rex.ui.pick{
     title = "Go to ghq Repository",
     placeholder = "Filter repositories…",
-    items = items,
+    items = repos.items,
   }
   if why == "cancelled" then return end
-  if not paths[path] then error(detail or why or "Invalid repository selection") end
+  if not repos.paths[path] then error(detail or why or "Invalid repository selection") end
   return path
 end
 
-local function shell_at_prompt(exec)
+local function shell_pid(exec)
   local process = rex.block.call(terminal, "process", {})
   local fg = process and process.foreground
   if not fg or not fg.name then return end
@@ -50,7 +64,9 @@ local function shell_at_prompt(exec)
   if not modes or modes.screen ~= "primary" then return end
 
   if name == "winzsh.exe" then
-    -- ConPTY can still report winzsh as foreground while a child is running.
+    -- Defer PowerShell until selection. ConPTY may report winzsh even
+    -- while a child is running, so check for children before sending cd.
+    if not exec then return fg.pid end
     local check = string.format([[
       $ErrorActionPreference = 'Stop'
       if (Get-CimInstance Win32_Process -Filter 'ParentProcessId=%d') { exit 1 }
@@ -75,13 +91,12 @@ rex.action{
       if ctx.server then error("Remote ghq requires Rex with rex.exec.session") end
       exec = rex.exec
     end
-    -- Local process checks don't need a temporary terminal.
-    local check_exec = ctx.server and exec or rex.exec
-    local pid = shell_at_prompt(check_exec)
-    local path = pick_repository(exec)
+    local pid = shell_pid()
+    local path = pick_repository(exec, ctx.server or "")
     if not path then return end
     -- Never send cd to a running app or a job started while picking.
-    if not pid or shell_at_prompt(check_exec) ~= pid then
+    local check_exec = ctx.server and exec or rex.exec
+    if not pid or shell_pid(check_exec) ~= pid then
       rex.session.new_split{
         anchor_id = ctx.block_id,
         direction = "horizontal",
